@@ -111,6 +111,49 @@ def loadManifest():
     return _manifestCache
 
 
+def usesWinML():
+    manifest = loadManifest()
+    value = (manifest.get('runtime') or {}).get('vl_pipeline')
+    version = manifest.get('version', '0.0.0')
+    if not isinstance(version, str) or not re.fullmatch(r'[0-9]{1,4}(?:\.[0-9]{1,4}){2}', version):
+        raise CheckError(tr('该文档运行包配置版本不受支持。'), 905)
+    current = tuple(map(int, version.split('.'))) >= (3, 2, 0)
+    if value == 'winml-ort-v1' and current:
+        return True
+    if value is not None or current:
+        raise CheckError(tr('该文档运行包配置版本不受支持。'), 905)
+    return False
+
+
+def layoutWorkerConfig(argd):
+    key = 'pipeline.layoutModelDir'
+    if usesWinML():
+        if __package__:
+            from .winml_layout import verify_model
+        else:
+            from winml_layout import verify_model
+        raw = argd.get(key)
+        if not isinstance(raw, str) or not raw.strip():
+            raise CheckError(tr('请选择含 document_layout/inference.onnx 的 PP-DocLayoutV3 ONNX 模型根。'), option=key)
+        try:
+            layout = verify_model(Path(raw).expanduser(), digest=False)
+        except (OSError, ValueError) as exc:
+            raise CheckError(str(exc), option=key) from exc
+        device = argd.get('pipeline.layoutDevice', 'gpu')
+        if device not in ('cpu', 'gpu'):
+            raise CheckError(tr('请选择 CPU 或 DirectML GPU 版面设备，不会自动回退。'), option='pipeline.layoutDevice')
+        ordinal = argd.get('pipeline.layoutAdapterIndex', -1)
+        if type(ordinal) not in (int, float) or not -1 <= ordinal <= 255 or int(ordinal) != ordinal:
+            raise CheckError(tr('DirectML 适配器序号必须是 -1 至 255 的整数。'), option='pipeline.layoutAdapterIndex')
+        return {'mode': 'document', 'layoutModelDir': str(layout), 'device': device,
+                'adapterIndex': int(ordinal) if device == 'gpu' else -1}
+    layout = requireModelDir(argd, key, tr('版面检测模型目录'))
+    device = str(argd.get('pipeline.cudaDevice', 'gpu:0'))
+    if not device.startswith('gpu:') or not device[4:].isdigit():
+        raise CheckError(tr('版面检测设备必须写成 gpu:N；不会自动回退 CPU。'), option='pipeline.cudaDevice')
+    return {'mode': 'document', 'layoutModelDir': layout, 'device': device, 'requireCuda': True}
+
+
 def _flattenOptions(node, prefix, out):
     for key, value in node.items():
         if key in ("title", "type"):
@@ -202,6 +245,10 @@ def tr(template, **values):
 
 _runtimeCache = {}
 _runtimeLock = threading.RLock()
+_LLAMA_EXTERNAL_DLLS = frozenset({
+    "cublas64_13.dll", "cublaslt64_13.dll", "cudart64_13.dll",
+    "msvcp140.dll", "vcomp140.dll", "vcruntime140.dll", "vcruntime140_1.dll",
+})
 
 
 def _fileStamp(path):
@@ -254,8 +301,14 @@ def bundledRuntime():
             payload_bytes = manifest.read_bytes()
             payload = json.loads(payload_bytes)
             identity = payload.get("identity") or {}
-            if payload.get("schemaVersion") != 1 or not re.fullmatch(r"[0-9a-fA-F]{40}", str(identity.get("commit", ""))):
+            schema = payload.get("schemaVersion")
+            if type(schema) is not int or schema not in (1, 2) or not re.fullmatch(r"[0-9a-fA-F]{40}", str(identity.get("commit", ""))):
                 raise ValueError("invalid runtime schema or commit")
+            external = payload.get("externalDependencies") if schema == 2 else []
+            if (not isinstance(external, list) or len(external) > len(_LLAMA_EXTERNAL_DLLS)
+                    or any(not isinstance(name, str) or name not in _LLAMA_EXTERNAL_DLLS for name in external)
+                    or external != sorted(set(external))):
+                raise ValueError("invalid external runtime prerequisites")
             architectures = identity.get("architectures")
             if not isinstance(architectures, list) or "75" not in architectures or not all(isinstance(a, str) for a in architectures):
                 raise ValueError("runtime must declare Turing sm75 support")
@@ -305,10 +358,13 @@ def bundledRuntime():
                     raise ValueError("too many runtime files")
             if actual != declared or "llama-server.exe" not in actual or not any("license" in p.lower() for p in actual):
                 raise ValueError("runtime files/licenses do not match manifest")
+            if schema == 2 and any(PurePosixPath(p).name in _LLAMA_EXTERNAL_DLLS for p in actual):
+                raise ValueError("external prerequisites may not be bundled")
             return {
                 "path": str(root / "llama-server.exe"), "root": str(root),
                 "identity": identity, "manifestSha256": hashlib.sha256(payload_bytes).hexdigest(),
                 "fileCount": len(entries), "minimumComputeCapability": "7.5",
+                "externalDependencies": external,
             }
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise CheckError(tr("内置 llama.cpp 运行时缺失或损坏：{error}。请完整重新安装 PaddleVL 插件，不要选择外部程序。", error=str(exc)), 902, errorType="BUNDLED_RUNTIME_INVALID") from exc
@@ -549,11 +605,21 @@ def checkGguf(path, title, expectProjector=False):
 # ========================= 【版本：llama.cpp 服务端】 =========================
 
 
+def llamaRuntimeLoadError(exitCode):
+    # PE 加载/位数/入口点错误，以及 VC++ 延迟导入的找不到模块或过程。
+    if (os.name != "nt" or type(exitCode) is not int
+            or (exitCode & 0xFFFFFFFF) not in (0xC000007B, 0xC0000135, 0xC0000138, 0xC0000139, 0xC06D007E, 0xC06D007F)):
+        return None
+    return CheckError(tr("无法加载 llama.cpp 或其依赖（{code}）。请确认系统已安装 Microsoft Visual C++ x64 运行库和兼容的 NVIDIA CUDA 13 cuBLAS，并且 Windows 能加载它们。若仍失败，请检查插件完整性。",
+                         code=f"0x{exitCode & 0xFFFFFFFF:08X}"), 902, errorType="LLAMA_RUNTIME_DEPENDENCY", exitCode=exitCode)
+
+
 def _runBinary(path, args, timeout=20):
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     try:
         completed = subprocess.run(
             [path, *args],
+            cwd=os.path.dirname(os.path.abspath(path)),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -573,6 +639,9 @@ def _runBinary(path, args, timeout=20):
             code=901,
             path=path,
         )
+    dependency_error = llamaRuntimeLoadError(completed.returncode)
+    if dependency_error:
+        raise dependency_error
     return completed.returncode, completed.stdout.decode("utf-8", errors="replace")
 
 

@@ -155,7 +155,7 @@ class Api:
             checks.resourceBudget(merged)
             _, _, _, flags, warnings = self._runtime.buildCommand(merged)
             details["dependencies"] = self._worker.probe(
-                {"requireCuda": False},
+                {"mode": "spotting", "requireCuda": False},
                 min(30, checks.timeoutSeconds(merged)),
             )
         except CheckError as exc:

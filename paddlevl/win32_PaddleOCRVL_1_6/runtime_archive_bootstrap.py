@@ -103,3 +103,60 @@ def prepare_archives(root):
         if actual != set(expected):
             raise RuntimeError("插件运行容器成员集合不匹配")
     return [str(archive)]
+
+
+def prepare_shared(root, archives=None):
+    """未声明时保留旧完整包；瘦包只从配套本体读取运行组。"""
+    import importlib.util
+
+    root = Path(root).absolute()
+
+    def read(name, limit):
+        path = root / name
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            return {}
+        if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+            raise RuntimeError('插件运行时清单不是普通文件：' + name)
+        with path.open('rb') as stream:
+            raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise RuntimeError('插件运行时清单过大：' + name)
+        return json.loads(raw.decode('utf-8-sig'))
+
+    runtime = read('umi-plugin.json', 256 * 1024).get('runtime', {})
+    if 'shared_runtime' not in runtime:
+        if 'sharedRuntime' in read('runtime.lock.json', 8 * 1024**2):
+            raise RuntimeError('插件已封存共享运行组，但清单缺少共享引用')
+        return None
+    if root.parent.name != 'plugins' or root.parent.parent.name != 'UmiOCR-data':
+        raise RuntimeError('请将瘦包安装到配套本体的 plugins 目录')
+    loader = root.parent.parent / 'shared_runtime_bootstrap.py'
+    for node in (loader, root, *root.parents):
+        info = node.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+            raise RuntimeError('共享运行时路径不允许链接')
+    if not stat.S_ISREG(loader.lstat().st_mode):
+        raise RuntimeError('配套本体缺少共享运行时引导')
+    spec = importlib.util.spec_from_file_location('_umi_shared_runtime_worker', loader)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    paths = prepare_archives(root) if archives is None else archives
+    groups = module.plugin_groups(root, archives=paths)
+    native = module.dll_paths(groups, private=module.private_dll_paths(root / 'vendor'))
+    return groups, native
+
+
+def mount_shared_worker(shared):
+    """只在独立 Windows worker 中限制原生搜索；不修改 PATH。"""
+    import ctypes
+    from ctypes import wintypes
+    import os
+
+    configure = ctypes.WinDLL('kernel32', use_last_error=True).SetDefaultDllDirectories
+    configure.argtypes, configure.restype = [wintypes.DWORD], wintypes.BOOL
+    # LOAD_LIBRARY_SEARCH_USER_DIRS | LOAD_LIBRARY_SEARCH_SYSTEM32。
+    if not configure(0xC00):
+        raise OSError('不能启用隔离的 worker DLL 搜索目录')
+    return [os.add_dll_directory(str(path)) for path in shared[1]]

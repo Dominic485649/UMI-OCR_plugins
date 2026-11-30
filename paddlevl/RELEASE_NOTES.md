@@ -1,5 +1,19 @@
 # Release Notes
 
+## 3.2.0（开发中，未发布）
+
+- 普通档使用精简 cu126；RTX 50 档使用 cu129。同一插件择一安装。Paddle 与 llama.cpp 的显卡支持分别核对，不把架构静态检查写成实机通过。
+- llama.cpp 改用经审阅的外部成品，只分发自身 EXE、DLL 及必要许可。Microsoft Visual C++ x64 和 NVIDIA CUDA 13 cuBLAS 由系统提供，不随这套运行时分发，也不替代 Paddle 自己的依赖。
+- 新组合及 RTX 50 真机结果以本轮实际归档验收为准；上述说明不代表已有可发布产物。
+
+## 3.1.5（本地 GPU 兼容修复候选，未发布）
+
+- 在 3.1.4 精简基线上迁入 Paddle GPU 3.3.1 / CUDA 12.9 私有闭包及核心架构覆盖记录；共用明确的设备/自检诊断，MX250（sm61）提前拒绝，不回退 CPU。
+- 保留派生 OpenCV、ModelScope 下载子集、科学计算子集和 Stored-ZIP；按真实 RECORD 与 PEP 639 许可路径绑定新 NVIDIA 输入。共享命名空间不冒认归属，未恢复可选 future 包。
+- llama CUDA 13.4 原生载荷和对应来源按原摘要复用，模型/量化精度不变。两个插件仍独立安装，不借用宿主或另一插件私有依赖。
+- RTX 4060 Laptop 上真实 Spotting、文档 HTTP、共享服务、标题 KMeans、表格及导出通过；RTX50 实机、截图捕获/HDR/混屏继续 NOT_RUN。本次归档及固定安装结果以独立最终回执为准。
+- NVIDIA/源码/组合许可及当次程序和文案审查门禁保留；本地提交或构建不授权 GitHub 推送、标签或 Release。
+
 ## 3.1.2（本地候选，未发布）
 
 - 需要 Umi-OCR 3.1.2／Host API 2.9；复用宿主统一图片解码和受限离线富 Markdown 预览。

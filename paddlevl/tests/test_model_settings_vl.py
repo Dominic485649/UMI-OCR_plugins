@@ -70,9 +70,18 @@ class VLTests(unittest.TestCase):
                     return
                 if isinstance(node, ast.FunctionDef) and node.name in ("tr", "_error_type"):
                     return  # 翻译器自身及错误分类匹配词不是用户文案
-                if isinstance(node, ast.Call) and (isinstance(node.func, ast.Name) and node.func.id == "tr" or isinstance(node.func, ast.Attribute) and node.func.attr == "tr"):
-                    if node.args and isinstance(node.args[0], ast.JoinedStr):
+                is_tr = isinstance(node, ast.Call) and (isinstance(node.func, ast.Name) and node.func.id == "tr" or isinstance(node.func, ast.Attribute) and node.func.attr == "tr")
+                # 共用检查器的 fail(code, template, **values) 在内部调用 tr；
+                # 只识别这个固定模块/入口，仍拒绝动态模板并检查插值参数。
+                is_cuda_fail = (path.name == "cuda_runtime_check.py" and isinstance(node, ast.Call)
+                                and isinstance(node.func, ast.Name) and node.func.id == "fail")
+                if is_tr or is_cuda_fail:
+                    index = 1 if is_cuda_fail else 0
+                    if len(node.args) > index and isinstance(node.args[index], ast.JoinedStr):
                         residual.append((path.name,node.lineno,"dynamic tr template"))
+                    if is_cuda_fail and (len(node.args) <= index or not isinstance(node.args[index], ast.Constant)
+                                         or not isinstance(node.args[index].value, str)):
+                        residual.append((path.name,node.lineno,"nonliteral CUDA failure template"))
                     for keyword in node.keywords:
                         visit(keyword.value)
                     return
@@ -106,11 +115,34 @@ class VLTests(unittest.TestCase):
             self.assertEqual(_WorkerClient._environment()["UMI_PLUGIN_LANGUAGE"],"ja_JP")
             self.assertEqual(canonical.LangCode,"")
 
+    def test_shared_worker_requires_isolated_bundled_interpreter(self):
+        from win32_PaddleOCRVL_1_6 import api
+
+        data = self.root / 'UmiOCR-data'
+        plugin = data / 'plugins/win32_PaddleOCRVL_1_6'
+        plugin.mkdir(parents=True)
+        script = plugin / 'worker.py'
+        manifest = {'runtime': {'shared_runtime': {}}}
+        with patch.object(api, 'WORKER', script), patch.object(self.checks, 'loadManifest', return_value=manifest):
+            with self.assertRaisesRegex(RuntimeError, '配套本体'):
+                api._WorkerClient._workerCommand()
+            runtime = data / 'runtime'
+            runtime.mkdir()
+            bundled = runtime / ('python.exe' if os.name == 'nt' else 'python')
+            bundled.write_bytes(b'fixture only')
+            self.assertEqual(api._WorkerClient._workerCommand(), [str(bundled), '-I', '-B', '-S', '-X', 'utf8', '-u', str(script)])
+        with patch.object(api, 'WORKER', script), patch.object(self.checks, 'loadManifest', return_value={}):
+            self.assertEqual(api._WorkerClient._workerCommand(), [str(bundled), '-u', str(script)])
+
     def test_manifest_keys_and_legacy(self):
         manifest = self.checks.loadManifest()
         defaults = self.checks.manifestDefaults()
         self.assertEqual(defaults["resources.contextLength"], 16384)
         service = manifest["services"][0]["config"]
+        self.assertNotIn("notice", service)
+        self.assertNotIn("notice", defaults)
+        self.assertEqual(service["service"]["mainModel"]["download"], "paddlevl-main")
+        self.assertEqual(service["service"]["mmprojModel"]["download"], "paddlevl-mmproj")
         self.assertNotIn("gpuLayers", service["resources"])
         self.assertIn("PaddleOCR-VL-1.6-GGUF.gguf", service["service"]["mainModel"]["toolTip"])
         self.assertIn("PaddleOCR-VL-1.6-GGUF-mmproj.gguf", service["service"]["mmprojModel"]["toolTip"])
@@ -160,6 +192,40 @@ class VLTests(unittest.TestCase):
                 (runtime / "runtime-manifest.json").write_text(json.dumps(changed), encoding="utf-8")
                 with self.assertRaises(self.checks.CheckError):
                     self.checks.bundledRuntime()
+
+    def test_native_only_manifest_requires_external_dlls_to_stay_outside(self):
+        plugin, runtime, manifest = self.bundle()
+        path = runtime / "runtime-manifest.json"
+        manifest["schemaVersion"] = 2
+        manifest["externalDependencies"] = ["cublas64_13.dll", "vcruntime140.dll"]
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        with patch.object(self.checks, "PLUGIN_DIR", str(plugin)):
+            self.assertEqual(self.checks.bundledRuntime()["externalDependencies"], manifest["externalDependencies"])
+            dll = runtime / "vcruntime140.dll"
+            dll.write_bytes(b"outside only")
+            manifest["files"].append({"path": dll.name, "size": dll.stat().st_size,
+                                      "sha256": hashlib.sha256(dll.read_bytes()).hexdigest()})
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(self.checks.CheckError, "external prerequisites may not be bundled"):
+                self.checks.bundledRuntime()
+
+    def test_windows_cli_and_server_report_runtime_load_failures(self):
+        completed = SimpleNamespace(returncode=0xC0000135, stdout=b"")
+        path = self.root / "llama-server.exe"
+        with patch.object(self.checks.os, "name", "nt"), patch.object(self.checks.subprocess, "run", return_value=completed) as run:
+            with self.assertRaises(self.checks.CheckError) as caught:
+                self.checks.checkServerBinary(str(path))
+            self.assertEqual(caught.exception.errorType, "LLAMA_RUNTIME_DEPENDENCY")
+            self.assertIn("cuBLAS", caught.exception.message)
+            self.assertEqual(run.call_args.kwargs["cwd"], str(self.root))
+            self.assertEqual(self.checks.llamaRuntimeLoadError(-1073741515).errorType, "LLAMA_RUNTIME_DEPENDENCY")
+            self.assertIsNone(self.checks.llamaRuntimeLoadError(1))
+            service = self.runtime.RuntimeService()
+            service._process = Mock(returncode=0xC06D007E)
+            service._process.poll.return_value = service._process.returncode
+            result = service._waitReady("http://127.0.0.1:9931/v1", 1)
+            self.assertEqual(result["errorType"], "LLAMA_RUNTIME_DEPENDENCY")
+            self.assertIn("Visual C++", result["message"])
 
     def test_bundle_reparse_point(self):
         plugin, runtime, _ = self.bundle()

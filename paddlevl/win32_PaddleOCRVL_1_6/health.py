@@ -78,6 +78,22 @@ def check():
     except checks.CheckError as exc:
         return checks.fail(exc.message, **details, **exc.details)
 
+    if checks.usesWinML():
+        from .winml_runtime import read_runtime
+        try:
+            runtime = read_runtime(checks.PLUGIN_DIR, manifest, hashes=False)
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            return checks.fail(tr('WinML 运行包未正确安装：{error}', error=exc), errorType='PIPELINE_DEPENDENCY_MISSING', **details)
+        details['winmlRuntime'] = {key: runtime[key] for key in ('files', 'bytes', 'winml', 'sha256')}
+        return checks.ok(tr('WinML 运行包完整；版面模型由用户导入，Spotting 不需要版面模型。'), **details)
+
+    from .runtime_archive_bootstrap import prepare_shared
+
+    try:
+        shared = prepare_shared(checks.PLUGIN_DIR)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError) as exc:
+        return checks.fail(tr('PaddleOCR-VL 的共享运行时不可用：{error}', error=exc), errorType='PIPELINE_DEPENDENCY_MISSING', **details)
+    details['sharedRuntime'] = [group.digest for group in shared[0]] if shared else []
     vendor = os.path.join(checks.PLUGIN_DIR, "vendor")
     details.update({
         "vendorDir": vendor,

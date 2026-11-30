@@ -31,12 +31,14 @@ class _WorkerClient:
         self.lock = threading.RLock()
 
     @staticmethod
-    def _workerPython():
-        worker_python = Path(sys.executable)
+    def _workerCommand():
         bundled = WORKER.parents[2] / "runtime" / ("python.exe" if os.name == "nt" else "python")
-        if bundled.is_file():
-            worker_python = bundled
-        return worker_python
+        shared = 'shared_runtime' in checks.loadManifest().get('runtime', {})
+        if shared or checks.usesWinML():
+            if not bundled.is_file() or any(path.is_symlink() or path.is_junction() for path in (bundled, *bundled.parents)):
+                raise RuntimeError(tr('PaddleOCR-VL 瘦包缺少配套本体的 Python 运行时，请完整重装。'))
+            return [str(bundled), '-I', '-B', '-S', '-X', 'utf8', '-u', str(WORKER)]
+        return [str(bundled if bundled.is_file() else Path(sys.executable)), '-u', str(WORKER)]
 
     @staticmethod
     def _environment():
@@ -66,12 +68,12 @@ class _WorkerClient:
         in the host process would inspect a different Python environment and
         could trigger CUDA initialization in Umi-OCR itself.
         """
-        worker_python = cls._workerPython()
+        command = cls._workerCommand()
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         payload = json.dumps({"op": "probe", "config": dict(config or {})}, ensure_ascii=False) + "\n"
         try:
             completed = subprocess.run(
-                [str(worker_python), "-u", str(WORKER)],
+                command,
                 cwd=str(WORKER.parent), input=payload, text=True, encoding="utf-8",
                 errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 timeout=max(5, float(timeout)), shell=False, creationflags=flags, env=cls._environment(),
@@ -104,11 +106,11 @@ class _WorkerClient:
         with self.lock:
             self.stop()
             self.responses = queue.Queue()
-            worker_python = self._workerPython()
+            command = self._workerCommand()
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             self.stderr_file = tempfile.NamedTemporaryFile(prefix="umi-paddlevl-worker-", suffix=".log", dir=tempRoot(), delete=False)
             self.process = subprocess.Popen(
-                [str(worker_python), "-u", str(WORKER)],
+                command,
                 cwd=str(WORKER.parent), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=self.stderr_file, text=True, encoding="utf-8", errors="replace",
                 shell=False, creationflags=flags, env=self._environment(),
@@ -312,6 +314,9 @@ class Api:
                         },
                         max(0.01, deadline - time.monotonic()) + 5,
                     )
+                # 进程 EOF 与取消回执可能同时抵达；不把已明确取消报成 Pipeline 故障。
+                if self._cancelled.is_set():
+                    raise CheckError(tr('文档解析已取消'), 904, errorType="CANCELLED")
                 if not response.get("ok"):
                     raise CheckError(
                         str(response.get("error") or tr('文档 Pipeline 返回错误')),
@@ -352,21 +357,12 @@ class Api:
         if not WORKER.is_file() or not (WORKER.parent / "vendor").is_dir():
             return checks.fail(tr('PaddleOCR-VL worker 或私有 vendor 闭包缺失，请重新完整解压插件归档。'), errorType="PIPELINE_DEPENDENCY_MISSING", **details)
         try:
-            details["layoutModelDir"] = checks.requireModelDir(merged, "pipeline.layoutModelDir", tr('版面检测模型目录'))
-            device = str(merged.get("pipeline.cudaDevice", "gpu:0"))
-            if not device.startswith("gpu:"):
-                raise CheckError(tr('版面检测设备必须是 gpu:N；CPU fallback 被拒绝。'), option="pipeline.cudaDevice")
-            details["device"] = device
+            layout = checks.layoutWorkerConfig(merged)
+            details.update(layoutModelDir=layout['layoutModelDir'], device=layout['device'])
             _, _, _, flags, warnings = self._runtime.buildCommand(merged)
             details["llamaFlags"] = flags
             details["warnings"] = warnings
-            details["dependencies"] = self._worker.probe(
-                {
-                    "requireCuda": True,
-                    "device": device,
-                },
-                min(30, checks.timeoutSeconds(merged)),
-            )
+            details["dependencies"] = self._worker.probe(layout, min(30, checks.timeoutSeconds(merged)))
         except CheckError as exc:
             return checks.fail(exc.message, **details, **exc.details)
         except TimeoutError:
@@ -424,26 +420,22 @@ class Api:
             "text": "\n\n".join(page.get("text", "") for page in pages),
             "markdown": "\n\n".join(page.get("markdown", "") for page in pages),
             "data": {"schemaVersion": 1, "pages": pages, "blocks": blocks, "assets": assets},
-            "metadata": {"source": str(source), "sourceStem": source.stem, "pageCount": len(pages), "incomplete": True}}
+            "metadata": {"schema": "DocumentResultV1", "source": str(source), "sourceStem": source.stem,
+                         "pageCount": len(pages), "incomplete": True}}
 
     def _validateDocumentConfig(self, argd):
         checks.resourceBudget(argd)
-        checks.requireModelDir(argd, "pipeline.layoutModelDir", tr('版面检测模型目录'))
-        device = str(argd.get("pipeline.cudaDevice", "gpu:0"))
-        if not device.startswith("gpu:") or not device[4:].isdigit():
-            raise CheckError(tr('版面检测设备必须写成 gpu:N；不会自动回退 CPU。'), option="pipeline.cudaDevice")
+        checks.layoutWorkerConfig(argd)
 
     def _ensureWorker(self, argd):
-        layout = checks.requireModelDir(argd, "pipeline.layoutModelDir", tr('版面检测模型目录'))
+        layout = checks.layoutWorkerConfig(argd)
         _, _, baseUrl = checks.endpoint(argd)
-        key = (layout, str(argd.get("pipeline.cudaDevice", "gpu:0")), baseUrl, checks.timeoutSeconds(argd), self._worker._environment().get("UMI_PLUGIN_LANGUAGE", ""))
+        key = (tuple(sorted(layout.items())), baseUrl, checks.timeoutSeconds(argd), self._worker._environment().get("UMI_PLUGIN_LANGUAGE", ""))
         if self._worker.process and self._worker.process.poll() is None and self._workerKey == key:
             return
         self._releaseWorker()
         config = {
-            "mode": "document", "layoutModelDir": layout,
-            "device": str(argd.get("pipeline.cudaDevice", "gpu:0")),
-            "timeout": checks.timeoutSeconds(argd), "concurrency": 1,
+            **layout, "timeout": checks.timeoutSeconds(argd), "concurrency": 1,
             "baseUrl": baseUrl, "model": "paddlevl", "tempRoot": str(tempRoot()),
         }
         self._state = "warming"

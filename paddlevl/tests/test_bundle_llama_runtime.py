@@ -268,8 +268,10 @@ class BundleTests(unittest.TestCase):
         self.assertIn('--validate $llamaRuntimeTarget', script)
         self.assertIn('[switch]$LocalCandidate', script)
         self.assertIn('[switch]$SkipArchive', script)
-        self.assertIn('RuntimeLock is required', script)
-        self.assertIn('VendorRoot is required', script)
+        self.assertIn('[ValidateSet("cu126", "cu129")][string]$GpuTier', script)
+        self.assertIn('external-llama-input.json', script)
+        self.assertIn("-ge [version]'3.1.6' -and -not $llamaExternal", script)
+        self.assertIn('Resolve-GpuLock $RuntimeLock', script)
 
 
 if __name__ == "__main__":

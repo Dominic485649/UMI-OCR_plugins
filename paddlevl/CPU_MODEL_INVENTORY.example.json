@@ -1,0 +1,18 @@
+{
+  "models": [
+    {
+      "name": "PP-OCRv6_medium_det_infer",
+      "source": "AUTHORITATIVE_SOURCE_URL",
+      "license": "LICENSE_IDENTIFIER_OR_URL",
+      "redistributionConfirmed": false,
+      "purpose": "text detection"
+    },
+    {
+      "name": "PP-OCRv6_medium_rec_infer",
+      "source": "AUTHORITATIVE_SOURCE_URL",
+      "license": "LICENSE_IDENTIFIER_OR_URL",
+      "redistributionConfirmed": false,
+      "purpose": "text recognition"
+    }
+  ]
+}

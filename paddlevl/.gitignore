@@ -1,0 +1,5 @@
+build/
+release/
+temp_doc/
+__pycache__/
+*.py[cod]

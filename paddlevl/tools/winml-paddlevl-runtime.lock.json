@@ -1,0 +1,9 @@
+{
+  "format": "umi-vl-winml-runtime-archive-v1",
+  "version": "3.2.0",
+  "bytes": 716971516,
+  "sha256": "f81a3ca614e8d87848546090241a045b21ee725f156d76dd30812aeb8e6dfdf0",
+  "inventorySha256": "82a8750ba8c2d9afe39039a84ed64e114879c35e1b3283fa9c415af42ddf599c",
+  "installedAllocationUpperBound": 1151774720,
+  "scope": "已实测的 Windows x64 CPython 3.13 PaddleVL WinML 本地运行包原字节；只可重命名或逐字节复制，不把本地使用当作分发许可。"
+}

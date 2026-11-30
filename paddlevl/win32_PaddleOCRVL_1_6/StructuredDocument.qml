@@ -34,7 +34,7 @@ TabPage {
     property bool wholeDocument: false
     property alias mainTab: mainTabs.currentIndex
     property alias resultTab: resultTabs.currentIndex
-    property string statusText: qsTr("从左侧打开、粘贴或拖入图片/PDF；模型服务由全局设置统一管理。")
+    property string statusText: ""
     property real pageProgress: 0
     configsComp: configs
 
@@ -483,15 +483,18 @@ TabPage {
                     onClicked: page.parsing ? page.cancelParse() : page.startParse()
                 }
                 Text_ {
+                    objectName: "structuredTaskStatus"
                     anchors.left: parent.left
                     anchors.right: runButton.left
                     anchors.rightMargin: size_.spacing
                     anchors.top: parent.top
                     font.pixelSize: size_.smallText
                     text: page.statusText
+                    visible: text.length > 0
                     elide: Text.ElideRight
                 }
                 HProgressBar {
+                    objectName: "structuredTaskProgress"
                     anchors.left: parent.left
                     anchors.right: runButton.left
                     anchors.rightMargin: size_.spacing

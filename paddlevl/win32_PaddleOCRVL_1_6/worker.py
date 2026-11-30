@@ -20,29 +20,42 @@ import types
 import uuid
 from pathlib import Path
 
-PLUGIN_DIR = Path(__file__).resolve().parent
+PLUGIN_DIR = Path(__file__).absolute().parent
 VENDOR = PLUGIN_DIR / "vendor"
 os.environ["PADDLE_PDX_DISABLE_DEVICE_FALLBACK"] = "True"
 os.environ["PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK"] = "True"
 os.environ["PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT"] = "False"
 sys.path.insert(0, str(PLUGIN_DIR))
-try:
-    from .runtime_archive_bootstrap import prepare_archives
-except ImportError:
-    from runtime_archive_bootstrap import prepare_archives
-_runtime_archive_paths = prepare_archives(PLUGIN_DIR)
-sys.path[0:0] = [*_runtime_archive_paths, str(VENDOR)]
-
-try:
+if __package__:
+    from .runtime_archive_bootstrap import mount_shared_worker, prepare_archives, prepare_shared
     from . import budgets, asset_paths
-    from .checks import tr
-except ImportError:  # worker.py 作为独立解释器入口
+    from .checks import tr, usesWinML, loadManifest
+    from .cuda_runtime_check import CudaCheckError, check_cuda, load_support
+else:  # worker.py 作为独立解释器入口
+    from runtime_archive_bootstrap import mount_shared_worker, prepare_archives, prepare_shared
     import budgets
     import asset_paths
-    from checks import tr
+    from checks import tr, usesWinML, loadManifest
+    from cuda_runtime_check import CudaCheckError, check_cuda, load_support
+
+_winml_runtime = None
+if usesWinML():
+    if __package__:
+        from .winml_runtime import read_runtime
+    else:
+        from winml_runtime import read_runtime
+    # 在任何私有闭包进入搜索路径前完成校验。新路径不加载旧 Paddle DLL 组。
+    _winml_runtime = read_runtime(PLUGIN_DIR, loadManifest())
+_runtime_archive_paths = prepare_archives(PLUGIN_DIR)
+_shared_runtime = None if _winml_runtime else prepare_shared(PLUGIN_DIR, _runtime_archive_paths)
+_shared_sites = [str(group.site) for group in _shared_runtime[0]] if _shared_runtime else []
+sys.path[0:0] = [*_shared_sites, *_runtime_archive_paths, str(VENDOR)]
+sys.dont_write_bytecode = True
 
 _dll_handles = []
-if os.name == "nt":
+if _shared_runtime:
+    _dll_handles = mount_shared_worker(_shared_runtime)
+elif os.name == "nt" and _winml_runtime is None:
     candidates = [VENDOR / "paddle" / "base"]
     nvidia = VENDOR / "nvidia"
     if nvidia.is_dir():
@@ -280,22 +293,19 @@ def _polygon(value):
     return [[int(round(x)), int(round(y))] for x, y in _coerce_points(value)]
 
 
-def _device_check(device):
+def _device_check(device, *, run_tensor=True):
     import paddle
 
-    if not paddle.is_compiled_with_cuda():
-        raise RuntimeError(tr('插件 Paddle 不是 CUDA 构建；拒绝 CPU fallback'))
-    text = str(device or "gpu:0").lower()
-    if not text.startswith("gpu:") or not text[4:].isdigit():
-        raise RuntimeError(tr('版面检测设备必须使用 gpu:N，当前为 {device}', device=device))
-    index = int(text[4:])
-    count = paddle.device.cuda.device_count()
-    if index >= count:
-        raise RuntimeError(tr('请求 {text}，但只检测到 {count} 个 CUDA 设备', text=text, count=count))
-    paddle.device.set_device(text)
-    probe = paddle.to_tensor([1.0], place=paddle.CUDAPlace(index))
-    if float((probe + 1.0).numpy()[0]) != 2.0:
-        raise RuntimeError(tr('CUDA 张量自检失败'))
+    try:
+        support = load_support(PLUGIN_DIR / "cuda-support.json", tr=tr)
+        details = check_cuda(paddle, str(device or "gpu:0").lower(), support, tr=tr, run_tensor=run_tensor)
+    except CudaCheckError as exc:
+        sys.stderr.write("CUDA_CHECK " + json.dumps(exc.details, ensure_ascii=False, allow_nan=False) + "\n")
+        sys.stderr.flush()
+        raise
+    sys.stderr.write("CUDA_CHECK " + json.dumps(details, ensure_ascii=False, allow_nan=False) + "\n")
+    sys.stderr.flush()
+    return details
 
 
 def _probe_dependencies(config):
@@ -338,14 +348,9 @@ def _probe_dependencies(config):
     if details["cudaDeviceCount"] < 1:
         raise RuntimeError(tr('CUDA 不可用或没有设备；本插件不提供 CPU 回退'))
     device = str((config or {}).get("device", "gpu:0"))
-    index = int(device.split(":")[-1]) if device.startswith("gpu:") and device[4:].isdigit() else 0
-    major, minor = paddle.device.cuda.get_device_capability(index)
-    details["computeCapability"] = "%d.%d" % (major, minor)
+    details.update(_device_check(device, run_tensor=bool((config or {}).get("requireCuda"))))
     details["minimumComputeCapability"] = "7.5"
-    if (major, minor) < (7, 5):
-        raise RuntimeError(tr('CUDA 设备低于兼容目标 Turing sm75，请使用支持的 GPU；设备名称不能作为兼容保证'))
     if bool((config or {}).get("requireCuda")):
-        _device_check(device)
         details["cudaDevice"] = device
     details["llamaCudaLoadVerified"] = False  # Paddle 检查不等同于 llama CUDA 实际加载
 
@@ -535,6 +540,19 @@ def _create_spotting_engine(config):
 
 def _create_engine(config):
     mode = str(config.get("mode") or "")
+    if _winml_runtime is not None:
+        if __package__:
+            from .winml_engine import create
+        else:
+            from winml_engine import create
+        engine = create(_winml_runtime, config, _remaining)
+        try:
+            if mode == 'document':
+                _install_document_failure_isolation(engine)
+            return _install_client_limits(engine)
+        except BaseException:
+            engine.close()
+            raise
     if mode == "document":
         return _create_document_engine(config)
     if mode == "spotting":
@@ -1379,7 +1397,15 @@ def main():
                 })
             elif op == "probe":
                 with contextlib.redirect_stdout(sys.stderr):
-                    result = _probe_dependencies(request.get("config") or {})
+                    config = request.get('config') or {}
+                    if _winml_runtime is None:
+                        result = _probe_dependencies(config)
+                    else:
+                        if __package__:
+                            from .winml_engine import probe
+                        else:
+                            from winml_engine import probe
+                        result = probe(_winml_runtime, config)
                 _reply({"ok": True, "result": result})
                 return
             elif op == "spotting":
@@ -1400,7 +1426,12 @@ def main():
                 raise ValueError(f"unknown worker operation: {op}")
         except Exception as exc:
             message = str(exc)
-            _reply({"ok": False, "error": tr(message), "errorType": _error_type(message)})
+            payload = {"ok": False, "error": tr(message), "errorType": getattr(exc, "error_type", None) or _error_type(message)}
+            if isinstance(getattr(exc, "details", None), dict):
+                payload["details"] = exc.details
+                import traceback
+                traceback.print_exc(file=sys.stderr)
+            _reply(payload)
 
 
 if __name__ == "__main__":

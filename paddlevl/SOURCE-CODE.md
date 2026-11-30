@@ -1,32 +1,11 @@
-# PaddleOCR-VL 3.1.3 local-candidate source notice
+# PaddleVL 对应源码
 
-This archive retains the minimal corresponding plugin source under source/;
-it does not contain GGUF, mmproj, or PP-DocLayoutV3 weights.
-The fixed llama.cpp runtime, its licenses and source/provenance are included in
-`win32_PaddleOCRVL_1_6/resources/llama.cpp/` inside the installable plugin.
+插件适配器、必要 QML、构建脚本、依赖锁、补丁、测试与适用的锁定第三方源码/许可属于对应源码材料。版本由 `VERSION` 和 `umi-plugin.json` 共同确定，不用主程序版本代替。
 
-- Plugin repository commit: 0fd11167573f08de7629a7fae01d1a9fe3501244
-- Uncommitted source changes included: True. The commit alone is not the artifact identity; retained source files and runtime hashes bind this local candidate.
-- Local tag: v3.1.3 (local tag pending at build time)
-- Upstream/reference repository: https://github.com/Dominic485649/Umi-OCR-Plugin
-- Public source URL: **PENDING** (no user-owned 3.1.3 remote is published)
-- Build entry: Build-Plugin.ps1 -LocalCandidate
-- Runtime lock SHA-256: f8dfac1cca93dee10a4b309a75f3d2002e7c7ce4b2314c249c8d544601d0d683
-- Bundled llama.cpp manifest SHA-256: a7722c76d3e452de9de7e0752c6630ebae96cc4611f23553c5d6460d2900b18d
-- Bundled llama.cpp build identity, exact source archive, build argv, binary
-  origins and license terms: `resources/llama.cpp/source/` and `LICENSES/`.
-- VL extra lock SHA-256: 7688687015600573b8d471e139180d8f79bb00edd68e4e64bc9dbcd3a9b575f5
-- PaddleOCR 3.7.0 wheel: https://pypi.org/project/paddleocr/3.7.0/
-  (SHA-256: c0f0a81ad4112727f30c6fcf986ac0ef6a120d31ee0991a01fae0357ee32d338); restored PaddleOCRVL files come from this
-  exact wheel.
-- PaddleX 3.7.2 wheel: https://pypi.org/project/paddlex/3.7.2/
-  (SHA-256: f1678bf650bbaccfd8f0d4e49d0ae631b4685c829fdae6e802ccd90d4fcb9a7f); the VL package contains this independent
-  locked PaddleX runtime after the recorded compatibility patch.
-- PaddleX VL source patch: tools/patch_paddlex_vl_3_7_2.py narrows the upstream
-  `ocr` gate to the bundled `ocr-core` feature for the llama.cpp-server
-  path; patched file SHA-256: 88b5e26e05927be0dd1ab6b1a9e6a59be0bb5d416797399cb5382474b086ea64.
-- Other third-party source URLs/revisions/hashes: recorded by the included
-  lock and package metadata; no unpinned source is implied.
+3.1.3 本地候选起，运行包不内嵌源码镜像、源码 ZIP 或内部审计树。完整输入仍保留在新构建目录，单独生成匹配的对应源码产物；正式分发在运行包旁清晰免费提供，普通使用不要求同时下载。运行包保留必要许可与 `SOURCE.txt`，不因分包取消 AGPL 义务。
 
-The candidate is not approved for public release until the exact source URL is
-available without an additional fee.
+原始 Python 及依赖若合并到 Stored-ZIP，其原始字节和修改记录仍须可追溯；运行必需代码不是可随意删除的附送源码。实际运行载荷、独立源码及分包清单按 SHA-256 绑定，公开源码版本、来源与验收按当轮门禁核对。
+
+本轮模型下载仅按用户点击从固定官方直链获取主 GGUF、投影和版面模型，落地在用户已安装插件的 `model/`。这些权重不嵌入插件运行归档、不量化、不修改用户原件，模型许可独立适用。
+
+当前本地候选不代表公开 main/标签/Release 已获批准。历史源码、审计和旧包保留原记录，不将新 PASS 回填旧材料。主项目说明：https://github.com/Dominic485649/UMI-OCR

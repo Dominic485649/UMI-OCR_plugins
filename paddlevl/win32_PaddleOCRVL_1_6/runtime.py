@@ -158,6 +158,8 @@ class RuntimeService:
 
     def ensure_ready(self, argd=None, cancel=None):
         with self._lock:
+            if cancel and cancel.is_set():
+                return checks.fail(tr("任务已取消。"), errorType="CANCELLED")
             merged = checks.mergeArgd(self._config, argd)
             if self._busyChanged(merged):
                 return self._busy()
@@ -172,7 +174,7 @@ class RuntimeService:
                 # 自有进程运行中仍检查文件完整性；改变 stat 时不会复用旧 hash。
                 checks.bundledRuntime()
                 if self._isOwnedRunning():
-                    return self._waitReady(base_url, timeout, cancel)
+                    return self._waitReady(base_url, timeout, cancel, stop_on_cancel=False)
                 # 不探测/接管外部服务，即使 /health 与 alias 完全一致也只是端口冲突。
                 if checks.isPortBusy(host, port):
                     self._state, self._error = "failed", tr("端口已被其他进程占用。")
@@ -279,18 +281,31 @@ class RuntimeService:
     def shutdown_owned(self):
         return self.stop_owned()
 
-    def _waitReady(self, baseUrl, timeout, cancel=None):
+    def _waitReady(self, baseUrl, timeout, cancel=None, *, stop_on_cancel=True):
+        def cancelled():
+            if not cancel or not cancel.is_set():
+                return None
+            # 只有启动本进程的请求能因取消而撤销该次启动；复用者不清理共享服务。
+            if stop_on_cancel:
+                self._stopOwnedLocked()
+            return checks.fail(tr("任务已取消。"), errorType="CANCELLED")
+
         deadline, last = time.monotonic() + timeout, ""
         while time.monotonic() < deadline:
-            if cancel and cancel.is_set():
-                self._stopOwnedLocked()
-                return checks.fail(tr("任务已取消。"), errorType="CANCELLED")
+            if result := cancelled():
+                return result
             if not self._isOwnedRunning():
                 code = getattr(self._process, "returncode", None)
                 self._process = None
                 self._state, self._error = "failed", self._logTail()
+                dependency_error = checks.llamaRuntimeLoadError(code)
+                if dependency_error:
+                    self._error = dependency_error.message
+                    return checks.fail(dependency_error.message, **dependency_error.details)
                 return checks.fail(tr("内置 llama-server 启动后退出（代码 {code}）：{error}", code=code, error=self._error), errorType="SERVER_EXITED", exitCode=code)
             probe = checks.probeService(baseUrl, max(0.1, min(10, deadline - time.monotonic())))
+            if result := cancelled():
+                return result
             # 健康探测期间自有进程退出时，不接受抢占端口的其他服务。
             if probe["ok"] and self._isOwnedRunning():
                 execution = self.get_execution_info()
