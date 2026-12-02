@@ -1,0 +1,15 @@
+build/
+release/
+temp_doc/
+__pycache__/
+*.py[cod]
+
+!/build/
+/build/*
+!/build/winml*lock.json
+!/build/requirements-winml-tooling-windows.lock
+!/build/windows/
+!/build/tools/
+/build/tools/*
+!/build/tools/*winml*.py
+!/build/tools/*uvdoc*.py

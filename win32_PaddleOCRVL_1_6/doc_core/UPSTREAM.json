@@ -1,0 +1,58 @@
+{
+  "source": "PaddlePaddle/PaddleX v3.7.2 inference",
+  "changes": "Removed framework bindings and unrelated exporters. Added local page adapter and NumPy heading clustering. Spotting uses shared zimg Spline36.",
+  "files": {
+    "pipeline": {
+      "path": "pipelines/paddleocr_vl/pipeline.py",
+      "sha256": "32966d14aad6ac1bc043737c96352a4f0b4efcbead96f9354254dd4b9d1c6675"
+    },
+    "result": {
+      "path": "pipelines/paddleocr_vl/result.py",
+      "sha256": "1a7f4070a7a978cdbd26eda900b61745bed3eb3ca3eca56d66eb553e8babe77b"
+    },
+    "uilts": {
+      "path": "pipelines/paddleocr_vl/uilts.py",
+      "sha256": "63bf7d0ccf03225dd6be582e2b25628283e2eed0ad0b1c7864e086e3b95f923a"
+    },
+    "utils": {
+      "path": "pipelines/layout_parsing/utils.py",
+      "sha256": "c689481cd1d93d614a51732e146be15ce44123acb1fb72fe3dd08475255afe42"
+    },
+    "setting": {
+      "path": "pipelines/layout_parsing/setting.py",
+      "sha256": "f0027988217e0c13d01a9bff6cbaf12cd6006963b5160a82dd368c7f70bd470d"
+    },
+    "title_level": {
+      "path": "pipelines/layout_parsing/title_level.py",
+      "sha256": "c412c51c4d33af43281cff5c990a7843902fb7a95c98134cc691a9d80600055c"
+    },
+    "merge_table": {
+      "path": "pipelines/layout_parsing/merge_table.py",
+      "sha256": "95a9fe523b4e226c8a2a7af70d770993b7ccb772afb6fc10dbe079f6083a19e0"
+    },
+    "markdown_format_funcs": {
+      "path": "common/result/converter/markdown_format_funcs.py",
+      "sha256": "a851c9050032110925d9e413a37e93caf9b8da75794aeab8834fd10721e31afa"
+    },
+    "markdown_converter": {
+      "path": "common/result/converter/markdown_converter.py",
+      "sha256": "9083ad53f71e2a2396806804769bc71e5ebd109ccecf0e9758705ac80f43e321"
+    },
+    "layout": {
+      "path": "models/layout_analysis/processors.py",
+      "sha256": "b9e0d53738cd9147b2b665a96b4cd38bef8668f75e9c85ba4b8826cd41f02ca2"
+    },
+    "objects": {
+      "path": "models/object_detection/processors.py",
+      "sha256": "de2bb4f14f01619435c65df09272d978619c045c915cba465990dc4c32ac3540"
+    },
+    "crop": {
+      "path": "pipelines/components/common/crop_image_regions.py",
+      "sha256": "46610b50f06b2d5e0969a9c0f3f71bbbddcc53e4e43eaa1d49811ef94cf0d0a5"
+    },
+    "points": {
+      "path": "pipelines/components/common/convert_points_and_boxes.py",
+      "sha256": "93895767c54a5d9447f7cb976a68bfa3145ced432fc7437c04da2eef0734f7a5"
+    }
+  }
+}
