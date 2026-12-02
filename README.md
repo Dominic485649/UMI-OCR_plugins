@@ -1,39 +1,58 @@
-# Umi-OCR 3.2.1 · Windows x64
+# Umi-OCR 插件 3.2.1 · Windows x64
 
-把本体解压到空目录并运行 Umi-OCR.exe。在首页“当前版本”选择插件下载安装，也可逐项检查更新。请在安装前导出结果，安装完成会重启。富文本预览需要系统 WebView2。
+本仓库维护 PP-OCRv6 Windows ML 和 PaddleOCR-VL 1.6。两个插件都需要 [Umi-OCR 本体](https://github.com/Dominic485649/UMI-OCR)，可以单独安装，也可以同时使用。
 
-离线安装时，把可信的插件 release.json 与对应程序包放在一起，从首页“离线安装”选中该清单。PP-OCR 只需一个含模型的完整包。PaddleOCR-VL 首次安装还需配套的 _gpu.tar.xz，后续校验通过即可复用已有运行库。已手动解压 VL 程序包的用户可在首页下载或导入运行库。VL 主模型、视觉投影和版面模型在设置中从官方仓库下载或手动导入。
+## 从首页安装插件
 
-从 3.2.0 迁移时，先退出旧版。在新目录放好原先安装的全部插件，运行 `.\UmiOCR-data\runtime\python.exe -I -B .\UmiOCR-data\updater.py migrate`，选择旧目录并确认。迁移后继续使用原目录。日常可在“关于”手动检查并勾选组件。启动时会在距上次检查超过 6 小时后查询，未经确认不会下载安装。
+1. 打开[本体 3.2.1 正式版](https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.1)，在 **Assets** 中下载 `Umi-OCR_v3.2.1_Windows_x64.tar.xz`。完整解压到可写的空文件夹，运行 `Umi-OCR.exe`。
+2. 在最左侧的 **新标签页 → 当前版本**，点所需插件右侧的 **下载安装**。在“组件更新”中确认勾选项。安装完成会重启软件，请先导出未保存的结果。
+3. 重启后，该行会显示已安装的版本号。可按同样步骤安装另一个插件。使用时在 OCR 功能页选择 **识别模型**。
 
-[本体](https://github.com/Dominic485649/UMI-OCR)使用 v 标签，[两个插件](https://github.com/Dominic485649/UMI-OCR_plugins)分别使用 ppocr-v 和 paddlevl-v 标签。版本可不同，安装组合须满足 Host API、Python ABI 和共享库声明。运行包保留必要声明，其余材料见各发行版的 licenses.tar。
+| 插件 | 装好后还需要什么 |
+| --- | --- |
+| [PP-OCR](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/ppocr-v3.2.1) | 完整包已含识别、方向和去扭曲模型，可直接识别。 |
+| [PaddleOCR-VL](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/paddlevl-v3.2.1) | 方向和去扭曲模型已内置。首次在线安装会按需下载 GPU 运行库。还需配置下文的 VL 模型。 |
 
----
+各组件独立更新。点 **检查更新** 可手动检查。已安装组件有兼容新版时，版本号旁显示红点，按钮变为 **点击更新**。自动检查只在启动时进行，两次间隔超过 6 小时。安装前仍需确认。
 
-## 以下为 3.2.0 历史记录
+## 离线安装插件
 
-# PaddleOCR-VL 1.6 Windows ML 插件
+从上表中对应的正式版页面下载附件。每个插件用单独的文件夹，保留文件原名，避免两个 `release.json` 相互覆盖。
 
-当前 **3.2.0 Windows x64 本地交付**要求 Host API `>=2.10,<3.0` 和宿主 CPython 3.13；本次与宿主及 PP-OCR WinML 同版。本地交付不代表公开发布。[主项目](https://github.com/Dominic485649/UMI-OCR) · [公开插件](https://github.com/Dominic485649/UMI-OCR_plugins)
+| 文件夹 | 放在一起的文件 |
+| --- | --- |
+| PP-OCR | `release.json`、`Umi-OCR-Plugin_PPOCR_v3.2.1_Windows_x64.tar.xz` |
+| PaddleOCR-VL | `release.json`、`Umi-OCR-Plugin_PaddleVL_v3.2.1_Windows_x64.tar.xz`、`Umi-OCR-Plugin_PaddleVL_v3.2.1_Windows_x64_gpu.tar.xz` |
 
-## 能力与模型
+按各自的 `SHA256SUMS.txt` 核对文件。保持插件包压缩状态，在 **当前版本 → 离线安装** 中选一个插件的 **`release.json`**，确认安装。重启后可继续安装另一个插件。
 
-- 图片 OCR 使用官方 v1.6 Spotting，保留文字和四点多边形；模型不提供置信度时保持未知，不伪造百分比。Spotting 不加载额外版面模型。
-- 完整文档的版面由 Windows ML 执行官方 PP-DocLayoutV3 ONNX，可选 CPU 或 DirectML；沿用 PaddleX 3.7.2 文档后处理、区域提示、跨页重组、Markdown、结构化 JSON 和资源。默认通过 HTTP 使用，文档任务 UI 默认不展示。
-- 两项能力共用既有 llama.cpp，默认端口 9931，仅监听回环，不接管外部服务。配置和授权仍由宿主管理。
-- 主 GGUF、视觉投影 GGUF 与版面 ONNX 可手动导入或确认下载。文档模型根须含 `document_layout/inference.onnx`，旧 Paddle 版面目录不自动转换。下载落在当前插件的 `model/`，校验完成才回填，不覆盖冲突，不搬迁外部模型，不在启动时自动下载。
+## 下载或导入 VL 运行库
 
-## 安装
+安装 VL 后，首页 **当前版本 → VL 运行库** 提供以下操作。运行库包含 llama.cpp、CUDA 和 cuBLAS。VL 推理需要兼容的 NVIDIA 显卡和驱动。
 
-完整解压同版纯本体，把 `Umi-OCR-Plugin_PaddleVL_v3.2.0_Windows_x64.tar.xz` 与 `Umi-OCR-Plugin_PaddleVL_Runtime_v3.2.0_Windows_x64.tar.xz` **都**解压到同一本体根目录。插件位于 `UmiOCR-data/plugins/win32_PaddleOCRVL_1_6/`，内部 ID 保持不变。不与旧 Paddle 运行包混装。更新前正常退出；保留设置、任务资源和模型。
+- **在线** — 缺少运行库时点 **下载**。已有运行库时点 **校验修复**。升级或修复会优先复用本地文件，只有缺失、损坏或不兼容时才下载。
+- **离线** — 点 **导入**，直接选择与已装 VL 同一 Release 的 **`_gpu.tar.xz`** 文件，无需解压。确认后按提示重启。
 
-适配器和运行包按摘要配对。Runtime 包含 PaddleX 文档编排、WinML 与已锁定的 llama.cpp 组件，不包含 PaddlePaddle、旧 PaddleOCR 推理包、Paddle 专用 CUDA 12.x/cuDNN、GGUF、mmproj 或版面权重。保留 llama.cpp 自身所需的兼容 CUDA 13 runtime、cuBLAS、驱动和 VC++ 运行条件；版面选择 CPU 不会取消 llama.cpp 的 GPU 前提。配套运行与对应源码、审计材料分开，见 [SOURCE-CODE.md](SOURCE-CODE.md)。
+## 下载或导入 VL 模型
 
-## 构建与验证
+从首页点 **插件管理**，或打开 **全局设置 → 插件管理 → PaddleOCR-VL 1.6**。图片文字识别需要前两项，完整文档解析还需要第三项。
 
-`Build-Plugin.ps1 -LocalCandidate` 使用新 `-StagingRoot`、宿主 `-Python`、已核验的 `-WinMLRuntimeArchive`、同版 `-WinMLNativeCandidate` 和 `-RepositoryAllocatedBytes`。运行档按 [独立锁](tools/winml-paddlevl-runtime.lock.json) 原字节复用；当前构建不读取旧固定安装，不使用旧 `cu126/cu129` 路径。通过宿主的本地封存链生成匹配归档，再从归档重装并验证实际流程；不把摘要、旧平台记录或仅 Spotting 当作完整文档通过。
+| 设置项 | 离线时选择什么 |
+| --- | --- |
+| 主 GGUF | [PaddleOCR-VL-1.6-GGUF.gguf](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF/tree/511b09642bb324401f15f97cc23bc67e8f0a291d) |
+| 视觉投影 GGUF | 同一仓库中配套的 `PaddleOCR-VL-1.6-GGUF-mmproj.gguf` |
+| 版面检测模型目录 | 含 `document_layout/inference.onnx` 的文件夹。权重取自 [PP-DocLayoutV3 ONNX](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx/tree/46bbdf188bb0a772c08aed74882ce7e51a8f1ea6)。 |
 
-截图/HDR/混屏、Windows 10、Turing 和 RTX 50 实机不能从本机结果推定。现有 llama.cpp 成品只验应用衔接，不主动复核上游；其历史来源见 [EXTERNAL_LLAMA_INPUT.md](EXTERNAL_LLAMA_INPUT.md)。公开前仍需当次程序与文案审批及对应许可、源码、模型权利审查。
+- **在线** — 逐项点 **下载**，核对大小和保存位置后确认。软件从 PaddlePaddle 官方模型仓库下载到当前插件的 `model/`，校验成功后自动填入路径。
+- **离线** — 点各行的文件夹按钮，分别选择两个 GGUF 文件。将版面模型放在 `PP-DocLayoutV3-ONNX/document_layout/inference.onnx`，第三项选 **`PP-DocLayoutV3-ONNX`**。外部模型保留在原处，请保持路径可用。
+
+两个 GGUF 合计约 1.69 GiB，版面模型约 124.5 MiB。模型不会随软件启动自动下载。若提示“文档解析界面未解锁”，可按弹窗中的 **查看配置解锁方法** 操作。
+
+## 获取对应源码
+
+各插件独立发布，版本号可以不同。复现本次发布时，分别使用 [ppocr-v3.2.1](https://github.com/Dominic485649/UMI-OCR_plugins/tree/ppocr-v3.2.1) 和 [paddlevl-v3.2.1](https://github.com/Dominic485649/UMI-OCR_plugins/tree/paddlevl-v3.2.1)。两个标签的共享 Windows ML 模块略有不同，主分支采用 VL 标签中的版本。
+
+[模型获取说明](https://github.com/Dominic485649/UMI-OCR/blob/main/docs/MODEL_DOWNLOADS.md) · [源码说明](SOURCE-CODE.md) · [llama.cpp 构建输入](EXTERNAL_LLAMA_INPUT.md) · [第三方声明](NOTICE.md)
 
 ## 许可
 
