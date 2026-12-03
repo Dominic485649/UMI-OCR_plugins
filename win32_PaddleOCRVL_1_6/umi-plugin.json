@@ -255,12 +255,16 @@
         "local_options": {
           "docOrientation": {"title":"文档方向分类","default":true,"advanced":true},
           "undistort": {"uiFixed":true,"title":"文档去扭曲","default":true,"advanced":true},
-          "layoutDeform": {"title":"V4 页面形变矫正","default":false,"advanced":true,"toolTip":"使用版面模型矫正区域裁切，启用时替代文档去扭曲。"},
+          "layoutDeform": {"title":"页面形变矫正","default":true,"advanced":true,"toolTip":"使用版面模型矫正区域裁切，启用时替代文档去扭曲。"},
+          "recognizeCharts": {"title":"识别图表","default":true},
+          "recognizeSeals": {"title":"识别印章文字","default":true},
+          "ocrImageBlocks": {"title":"识别插图中的文字","default":true},
+          "pageRange": {"title":"解析页码","type":"text","default":"1:max"},
           "title": "文档解析设置",
           "type": "group",
           "maxOutputTokens": {
             "title": "最大输出 token",
-            "default": 32768,
+            "default": 16384,
             "min": 256,
             "max": 65536,
             "isInt": true,

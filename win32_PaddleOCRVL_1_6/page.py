@@ -130,51 +130,95 @@ class StructuredDocumentPage:
         return checks.ok(tr('已请求取消当前文档解析任务；共享模型服务会继续遵循全局生命周期策略。'))
 
     def exportResult(self, result, outputDir, formatName="all"):
-        """原子导出 Markdown／JSON；显式 TXT 兼容请求仅改变扩展名。"""
-        if not isinstance(result, dict) or result.get("code") != 100:
+        """Export any selected formats from the same cached DocumentResultV1."""
+        from .document_export import write_csv, write_pdf
+        if not isinstance(result, dict) or result.get("code") not in (100, 101):
             return checks.fail(tr('没有可导出的成功文档解析结果。请先完成一次解析。'))
+        metadata = result.get("metadata") or {}
+        source = Path(str(metadata.get("source") or ""))
+        stem = self._safeStem(metadata.get("sourceStem") or source.stem)
         raw = str(outputDir or "").strip()
-        if not raw:
-            return checks.fail(tr('请先选择导出目录。'))
-        destination = Path(os.path.abspath(os.path.expanduser(raw)))
-        if not destination.is_dir():
-            return checks.fail(tr('导出目录不存在：{destination}。请重新选择一个已存在且可写的目录。', destination=destination))
-        data = result.get("data") if isinstance(result.get("data"), dict) else {}
-        metadata = result.get("metadata") if isinstance(result.get("metadata"), dict) else {}
-        stem = self._safeStem(metadata.get("sourceStem") or Path(str(metadata.get("source") or "structured_document")).stem)
+        destination = Path(raw).expanduser().absolute() if raw else source.parent / source.stem
+        if not raw and (not source.is_absolute() or not source.is_file() or
+                        any(source.parent == project.path for project in self._projects.values())):
+            return checks.fail(tr('请先选择导出目录。'), chooseDirectory=True)
+        if isinstance(formatName, dict):
+            options = formatName
+        else:
+            legacy = str(formatName or "all").lower()
+            options = {"formats": ["md", "json"] if legacy == "all" else [legacy]}
+        formats = options.get("formats")
+        suffixes = {"txt": ".md.txt", "md": ".md", "json": ".json", "csv": ".csv",
+                    "jsonl": ".jsonl", "layered": ".layered.pdf", "text": ".text.pdf"}
+        if not isinstance(formats, list) or not formats or any(not isinstance(f, str) or f not in suffixes for f in formats):
+            return checks.fail(tr("请至少勾选一种支持的导出格式。"))
+        data = result.get("data") or {}
+        pages = data.get("pages") or []
+        if options.get("ignoreBlank"):
+            pages = [page for page in pages if page.get("text", "").strip() or page.get("markdown", "").strip()
+                     or page.get("resources") or any(block.get("content") or block.get("category") in ("figure", "table", "seal")
+                                                    for block in page.get("sourceBlocks", page.get("blocks")) or [])]
+        if not pages:
+            return checks.fail(tr("所选范围没有可导出的页面。"))
         markdown = str(result.get("markdown", data.get("markdown", "")) or "")
-        requested = str(formatName or "all").lower()
-        if requested not in ("all", "txt", "md", "json"):
-            return checks.fail(tr('导出格式只能是 txt、md、json 或 all。'))
-        exported = {}
+        exported, assets, created = {}, [], []
         try:
-            assets, markdown, resourceMap = self._copyAssets(
-                data.get("assets") or [], destination, stem, markdown
-            )
-            if requested == "txt":
-                path = destination / f"{stem}.md.txt"
-                self._atomicText(path, markdown)
-                exported["txt"] = str(path)
-            if requested in ("all", "md"):
-                path = destination / f"{stem}.md"
-                self._atomicText(path, markdown)
-                exported["markdown"] = str(path)
-            if requested in ("all", "json"):
-                path = destination / f"{stem}.json"
-                # ``data.pages`` carries Markdown and resource references too.
-                # Keep the exported JSON self-contained: no page may retain a
-                # file:// URI into the plugin's temporary directory after the
-                # corresponding image has been copied next to the .md file.
-                serializable = self._replaceResources(result, resourceMap)
-                serializable["markdown"] = markdown
-                serializable["data"] = dict(serializable.get("data") or {})
-                serializable["data"]["markdown"] = markdown
-                serializable["data"]["assets"] = assets
-                self._atomicText(path, json.dumps(serializable, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
-                exported["json"] = str(path)
-        except (OSError, TypeError, ValueError) as exc:
+            if not raw:
+                destination.mkdir(exist_ok=True)
+            if not destination.is_dir() or any(node.is_symlink() or node.is_junction() for node in (destination, *destination.parents)):
+                raise ValueError(tr("请选择有效的导出目录。"))
+            with tempfile.TemporaryDirectory(prefix=".umi-export-", dir=destination) as work:
+                stage = Path(work)
+                refs = {}
+                if set(formats) & {"txt", "md", "json", "jsonl"}:
+                    assets, markdown, refs = self._copyAssets(data.get("assets") or [], destination, stem, markdown, created)
+                pending = {}
+                for fmt in dict.fromkeys(formats):
+                    name = stem + suffixes[fmt]
+                    path = stage / name
+                    target = destination / name
+                    if target.is_symlink() or target.is_junction() or (target.exists() and not target.is_file()):
+                        raise ValueError(tr("目标文件不可替换：{path}", path=target))
+                    if fmt in ("txt", "md"):
+                        self._atomicText(path, markdown)
+                    elif fmt == "json":
+                        portable = self._replaceResources(result, refs)
+                        portable["markdown"] = portable["data"]["markdown"] = markdown
+                        portable["data"]["assets"] = assets
+                        portable["data"]["pages"] = self._replaceResources(pages, refs)
+                        portable["metadata"]["pageCount"] = len(pages)
+                        self._atomicText(path, json.dumps(portable, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
+                    elif fmt == "jsonl":
+                        with path.open("w", encoding="utf-8", newline="\n") as stream:
+                            for page in pages:
+                                stream.write(json.dumps(self._replaceResources(page, refs), ensure_ascii=False, allow_nan=False) + "\n")
+                    elif fmt == "csv":
+                        write_csv(path, pages)
+                    else:
+                        write_pdf(path, source, pages, fmt == "layered")
+                    pending[target] = path
+                    exported["markdown" if fmt == "md" else fmt] = str(target)
+                backups, installed = {}, []
+                try:
+                    for target, prepared in pending.items():
+                        if target.exists():
+                            backup = stage / (target.name + ".previous")
+                            os.replace(target, backup)
+                            backups[target] = backup
+                        os.replace(prepared, target)
+                        installed.append(target)
+                except OSError:
+                    for target in reversed(installed):
+                        target.unlink()
+                    for target, backup in backups.items():
+                        os.replace(backup, target)
+                    raise
+        except Exception as exc:
+            for path in reversed(created):
+                path.unlink(missing_ok=True)
             return checks.fail(tr('导出失败：{error}。请确认目录可写、磁盘空间充足，且结果没有被其它程序占用。', error=exc))
-        return checks.ok(tr('已导出 {items}。', items='、'.join((Path(path).name for path in exported.values()))), **exported, assets=assets)
+        return checks.ok(tr('已导出 {items}。', items='、'.join(Path(path).name for path in exported.values())),
+                         **exported, directory=str(destination), assets=assets)
 
     def close(self):
         # The page must never stop the shared service.  Cancelling a page-owned
@@ -252,7 +296,7 @@ class StructuredDocumentPage:
             raise
 
     @staticmethod
-    def _copyAssets(records, destination, stem, markdown):
+    def _copyAssets(records, destination, stem, markdown, created=None):
         if not records:
             return [], markdown, {}
         assetsDir = destination / f"{stem}_assets"
@@ -292,6 +336,8 @@ class StructuredDocumentPage:
                 try:
                     shutil.copy2(source, temporary)
                     os.replace(temporary, target)
+                    if created is not None:
+                        created.append(target)
                 except Exception:
                     try:
                         temporary.unlink(missing_ok=True)

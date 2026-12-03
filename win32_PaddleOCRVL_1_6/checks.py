@@ -169,7 +169,7 @@ def _flattenOptions(node, prefix, out):
     return out
 
 
-def manifestDefaults():
+def manifestDefaults(capability_type=None):
     """把 capability 与共享服务的默认值摊平。
 
     宿主将 pluginServices.<插件>.<服务>.* 去掉前缀后与 capability 参数合并，
@@ -182,6 +182,8 @@ def manifestDefaults():
         if isinstance(config, dict):
             _flattenOptions(config, "", defaults)
     for capability in manifest.get("capabilities", []):
+        if capability.get("type") != capability_type:
+            continue
         config = capability.get("config")
         if not isinstance(config, dict):
             continue
@@ -201,9 +203,9 @@ RETIRED_KEYS = frozenset((
 ))
 
 
-def mergeArgd(*argds):
+def mergeArgd(*argds, capability_type=None):
     """只在兼容边界忽略具名旧键，不删除用户配置。"""
-    merged = manifestDefaults()
+    merged = manifestDefaults(capability_type)
     for argd in argds:
         if argd:
             merged.update({k: v for k, v in argd.items() if v is not None and k not in RETIRED_KEYS})
@@ -371,7 +373,7 @@ def bundledRuntime():
         raise CheckError(tr("内置 llama.cpp 运行时缺失或损坏：{error}。请完整重新安装 PaddleVL 插件，不要选择外部程序。", error=str(exc)), 902, errorType="BUNDLED_RUNTIME_INVALID") from exc
 
 
-def resourceBudget(argd, local=True):
+def resourceBudget(argd, local=True, *, default_output=None):
     """llama 的 -c 是所有槽共享总量；为视觉和提示预留实际联合预算。"""
     context = timeoutSeconds(argd, "resources.contextLength", 57344, 2048, 131072)
     slots = timeoutSeconds(argd, "resources.slots", 1, 1, 8)
@@ -380,7 +382,7 @@ def resourceBudget(argd, local=True):
     per_slot = context // slots
     # Paddle 分支固定 1605632 pixels，对应最多 2048 视觉 tokens；额外留 512 提示。
     reserve = 2048 + 512
-    if output == 32768:
+    if output == 32768 or output == default_output:
         output = min(output, service_output, max(256, per_slot-reserve))
     if output > service_output or output + reserve > per_slot:
         raise CheckError(tr("输出预算 {output} 超出服务预算或单槽上下文 {context}（须预留 {reserve} 个视觉与提示 token）。请减少输出、槽数或增加上下文。", output=output, context=per_slot, reserve=reserve), option="maxOutputTokens")

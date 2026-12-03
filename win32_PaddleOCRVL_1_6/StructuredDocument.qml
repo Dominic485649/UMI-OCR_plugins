@@ -43,7 +43,13 @@ TabPage {
         return Object.assign({}, qmlapp.globalConfigs.getValueDict(), configs.getValueDict())
     }
 
-    function checkLayoutBeforeRun(values) {
+    function checkSettingsBeforeRun(values) {
+        const row = configs.compDict["document.pageRange"]
+        if(row && !row.validRange) {
+            statusText = qsTr("请填写起止页（正整数或 max），结束页不能早于起始页。")
+            qmlapp.popup.simple(statusText, "")
+            return false
+        }
         if(!paddleBackendId || qmlapp.globalConfigs.documentManager.apiKey !== paddleBackendId) return true
         const prefix = "document." + paddleBackendId + "."
         const path = values[prefix + "pipeline.layoutModelDir"] || values["document.pipeline.layoutModelDir"] || ""
@@ -84,7 +90,9 @@ TabPage {
     function selectDocument(path) {
         if(inputPaths.indexOf(path) < 0) return
         currentPath = path
-        currentPage = 1
+        const result = documentResults[path] || {}
+        const pages = result.data && result.data.pages || []
+        currentPage = pages.length ? Number(pages[0].page) : 1
         pageCount = Number((documentInfo[path] || {}).pageCount || 0)
         selectedBlockKey = ""
         resetResultScroll()
@@ -110,7 +118,7 @@ TabPage {
         if(result.paths && result.paths.length > 0) { addPaths(result.paths); return }
         if(!result.imgID) { qmlapp.popup.simple(qsTr("剪贴板中没有图片或文档路径"), ""); return }
         const values = mergedValues()
-        if(!checkLayoutBeforeRun(values)) return
+        if(!checkSettingsBeforeRun(values)) return
         prepareRun([])
         const response = callPy("pasteImage", result.imgID, values)
         if(!response || !response.ok || !response.details || !response.details.path) {
@@ -128,7 +136,7 @@ TabPage {
         if(parsing) return
         if(!inputPaths.length) { openFiles(); return }
         const values = mergedValues()
-        if(!checkLayoutBeforeRun(values)) return
+        if(!checkSettingsBeforeRun(values)) return
         const previous = {paths: runPaths, finished: finishedPaths, progress: pageProgress}
         prepareRun(inputPaths)
         statusText = qsTr("正在通过完整文档解析 Pipeline 处理 %1 个文件…").arg(inputPaths.length)
@@ -249,8 +257,17 @@ TabPage {
     }
 
     function exportAll() {
-        if(!structuredResult || structuredResult.code !== 100) { qmlapp.popup.simple(qsTr("没有可导出的结果"), ""); return }
-        exportDialog.open()
+        if(!structuredResult || ![100, 101].includes(structuredResult.code)) { qmlapp.popup.simple(qsTr("没有可导出的结果"), ""); return }
+        if(configs.getValue("output.destination") === "choose") exportDialog.open()
+        else saveResult("")
+    }
+
+    function saveResult(directory) {
+        const formats = ["layered", "text", "md", "json", "csv", "jsonl"].filter(key => configs.getValue("output.files." + key))
+        const result = callPy("exportResult", structuredResult, directory, {formats: formats, ignoreBlank: configs.getValue("output.ignoreBlank")})
+        if(result && result.ok) qmlapp.popup.simple(qsTr("导出完成"), result.details.directory + "\n" + result.message)
+        else if(result && result.details && result.details.chooseDirectory && !directory) exportDialog.open()
+        else qmlapp.popup.message(qsTr("导出失败"), result && result.message || qsTr("未知错误"), "error")
     }
 
     function resetPage() {
@@ -363,6 +380,9 @@ TabPage {
             const results = Object.assign({}, documentResults)
             results[path] = result
             documentResults = results
+            const pages = result.data && result.data.pages || []
+            if(path === currentPath && pages.length && !pages.some(item => Number(item.page) === currentPage))
+                setCurrentPage(pages[0].page)
             states[path] = result.partial ? "partial" : result.code === 101 ? "empty" : "complete"
             const count = result.metadata && result.metadata.pageCount || (result.data && result.data.pages || []).length
             const blocks = result.metadata && result.metadata.blockCount || 0
@@ -398,6 +418,7 @@ TabPage {
             documentNameFilter = state.details.documentNameFilter || ""
             paddleBackendId = state.details.pluginId || ""
         }
+        configs.componentDict = Object.assign({}, configs.componentDict, {pageRange: rangeEditor})
         configs.reload()
     }
 
@@ -406,7 +427,73 @@ TabPage {
         visible: false
         autoLoad: false
         category_: "StructuredDocument"
-        configDict: ({"document": qmlapp.globalConfigs.documentManager.deploy(this, "document")})
+        configDict: ({
+            "document": qmlapp.globalConfigs.documentManager.deploy(this, "document"),
+            "output": {
+                title: qsTr("导出设置"), type: "group",
+                destination: {title: qsTr("保存到"), optionsList: [["sourceFolder", qsTr("原文件旁的同名文件夹")], ["choose", qsTr("每次选择目录")]]},
+                files: {title: qsTr("保存文件类型"), type: "group", enabledFold: true, fold: false,
+                    layered: {title: qsTr("双层可搜索 PDF (.layered.pdf)"), default: false},
+                    text: {title: qsTr("单层纯文本 PDF (.text.pdf)"), default: false},
+                    md: {title: qsTr("Markdown (.md)"), default: true},
+                    json: {title: qsTr("结构化 JSON (.json)"), default: true},
+                    csv: {title: qsTr("CSV 表格 (.csv)"), toolTip: qsTr("按原页码和区域导出，表格按行列展开。"), default: false},
+                    jsonl: {title: qsTr("逐页 JSON (.jsonl)"), default: false}
+                },
+                ignoreBlank: {title: qsTr("忽略空白页"), default: true}
+            }
+        })
+        panelLayout: {
+            const groups = defaultPanelLayout()
+            for(const group of groups) {
+                const item = (group.items || []).find(entry => entry.key === "document.pageRange")
+                if(item) item.origin = Object.assign({}, item.origin, {type: "pageRange"})
+            }
+            return groups
+        }
+    }
+
+    Component {
+        id: rangeEditor
+        ConfigItemComp {
+            id: rangeRow
+            objectName: "documentPageRange"
+            actionWidth: editors.width
+            readonly property bool validRange: first.acceptableInput && last.acceptableInput &&
+                (first.text === "max" || last.text === "max" || Number(first.text) <= Number(last.text))
+            updateUI: () => {
+                const bounds = String(value()).split(":")
+                first.text = bounds[0]
+                last.text = bounds[1] || "max"
+            }
+            function commitBounds() {
+                if(first.acceptableInput && last.acceptableInput)
+                    value(first.text + ":" + last.text)
+            }
+            component PageBound: TextField_ {
+                width: (parent.width - parent.separatorWidth - 2 * parent.spacing) / 2
+                height: parent.height
+                focus: false
+                selectByMouse: true
+                horizontalAlignment: Text.AlignHCenter
+                validator: RegularExpressionValidator { regularExpression: /(?:0*[1-9][0-9]*|max)/ }
+                onTextEdited: parent.commit()
+            }
+            Row {
+                id: editors
+                readonly property real separatorWidth: separator.width
+                function commit() { rangeRow.commitBounds() }
+                height: rangeRow.height
+                anchors.right: parent.right
+                anchors.rightMargin: size_.smallSpacing
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(size_.line * 9, parent.width * 0.62)
+                spacing: size_.smallSpacing
+                PageBound { id: first; objectName: "documentStartPage"; Accessible.name: qsTr("起始页") }
+                Text_ { id: separator; height: rangeRow.height; text: qsTr("至"); verticalAlignment: Text.AlignVCenter }
+                PageBound { id: last; objectName: "documentEndPage"; Accessible.name: qsTr("结束页") }
+            }
+        }
     }
 
     FileDialog_ {
@@ -420,11 +507,7 @@ TabPage {
         id: exportDialog
         title: qsTr("选择导出目录")
         selectFolder: true
-        onAccepted: {
-            const result = page.callPy("exportResult", page.structuredResult, fileUrls_.length ? fileUrls_[0] : "", "all")
-            if(result && result.ok) qmlapp.popup.simple(qsTr("导出完成"), result.message || "")
-            else qmlapp.popup.message(qsTr("导出失败"), result && result.message ? result.message : qsTr("未知错误"), "error")
-        }
+        onAccepted: { if(fileUrls_.length) page.saveResult(fileUrls_[0]) }
     }
 
     DocPreviewConnector {

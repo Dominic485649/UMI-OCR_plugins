@@ -210,7 +210,7 @@ class Api:
 
     def __init__(self, argd):
         self._globalArgd = dict(argd or {})
-        self._argd = checks.mergeArgd(self._globalArgd)
+        self._argd = checks.mergeArgd(self._globalArgd, capability_type="document")
         self._worker = _WorkerClient()
         self._workerKey = None
         self._cancelled = threading.Event()
@@ -232,7 +232,7 @@ class Api:
 
     def start(self, argd):
         self._cancelled.clear()
-        merged = checks.mergeArgd(self._globalArgd, argd)
+        merged = checks.mergeArgd(self._globalArgd, argd, capability_type="document")
         with self._lock:
             self._argd = merged
             try:
@@ -293,7 +293,7 @@ class Api:
             lease = None
             self._partialResults = {}
             try:
-                budget = checks.resourceBudget(self._argd)
+                budget = checks.resourceBudget(self._argd, default_output=16384)
                 asset_root = asset_paths.output_root(msn["assetOutputRoot"]) if (msn or {}).get("assetOutputRoot") else None
                 if asset_root is None:
                     from py_src.document.projects import Project
@@ -314,8 +314,11 @@ class Api:
                             "deadlineMonotonic": deadline,
                             "assetOutputRoot": str(asset_root) if asset_root is not None else None,
                             "options": {
-                                "layoutDeform": self._argd.get("layoutDeform", False), "docOrientation": self._argd.get("docOrientation", True), "undistort": self._argd.get("undistort", True), "maxOutputTokens": self._runtime.outputLimit(budget["maxOutputTokens"]),
-                                "pageRange": (msn or {}).get("pageRange"),
+                                "layoutDeform": self._argd.get("layoutDeform", True), "docOrientation": self._argd.get("docOrientation", True), "undistort": self._argd.get("undistort", True), "maxOutputTokens": self._runtime.outputLimit(budget["maxOutputTokens"]),
+                                "pageRange": (msn or {}).get("pageRange", self._argd.get("pageRange")),
+                                "recognizeCharts": self._argd.get("recognizeCharts", True),
+                                "recognizeSeals": self._argd.get("recognizeSeals", True),
+                                "ocrImageBlocks": self._argd.get("ocrImageBlocks", True),
                                 "mergeTables": bool(self._argd.get("mergeTables", True)),
                                 "relevelTitles": bool(self._argd.get("relevelTitles", True)),
                                 "concatenatePages": bool(self._argd.get("concatenatePages", True)),
@@ -362,7 +365,7 @@ class Api:
                 self._lastUsedAt = time.monotonic()
 
     def health(self, argd):
-        merged = checks.mergeArgd(self._globalArgd, argd)
+        merged = checks.mergeArgd(self._globalArgd, argd, capability_type="document")
         details = {"worker": str(WORKER), "workerExists": WORKER.is_file()}
         if not WORKER.is_file() or not (WORKER.parent / "vendor").is_dir():
             return checks.fail(tr('PaddleOCR-VL worker 或私有 vendor 闭包缺失，请重新完整解压插件归档。'), errorType="PIPELINE_DEPENDENCY_MISSING", **details)
@@ -434,7 +437,11 @@ class Api:
                          "pageCount": len(pages), "incomplete": True}}
 
     def _validateDocumentConfig(self, argd):
-        checks.resourceBudget(argd)
+        checks.resourceBudget(argd, default_output=16384)
+        try:
+            budgets.page_bounds(argd.get("pageRange"))
+        except budgets.BudgetError as exc:
+            raise CheckError(str(exc), option="pageRange") from exc
         checks.layoutWorkerConfig(argd)
 
     def _ensureWorker(self, argd):

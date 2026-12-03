@@ -441,7 +441,7 @@ def _install_document_failure_isolation(engine):
         else:
             vlm_kwargs = dict(vlm_kwargs)
         if vlm_kwargs.get("max_new_tokens") is None:
-            vlm_kwargs["max_new_tokens"] = 4096
+            vlm_kwargs["max_new_tokens"] = 16384
         for pixel_key, pixel_info in batch_dict_by_pixel.items():
             min_px, max_px = pixel_key[:2]
             is_table = len(pixel_key) == 3 and pixel_key[2] == "table"
@@ -1021,9 +1021,11 @@ def _document_page(source, options, original_page):
     _remaining()
     _progress(tr('检测版面与裁剪区域'))
     pages = list(_engine.predict(
-        str(source), preprocess_options=options, use_layout_detection=True, use_chart_recognition=True,
-        use_seal_recognition=True, use_ocr_for_image_block=True, layout_shape_mode="poly",
-        temperature=0, max_new_tokens=int(options.get("maxOutputTokens", 4096)), use_queues=False,
+        str(source), preprocess_options=options, use_layout_detection=True,
+        use_chart_recognition=options.get("recognizeCharts", True),
+        use_seal_recognition=options.get("recognizeSeals", True),
+        use_ocr_for_image_block=options.get("ocrImageBlocks", True), layout_shape_mode="poly",
+        temperature=0, max_new_tokens=int(options.get("maxOutputTokens", 16384)), use_queues=False,
     ))
     if len(pages) != 1:
         raise ValueError(tr('INVALID_MODEL_OUTPUT：单页文档推理未返回单页结果，不能当作无字。'))
@@ -1293,6 +1295,11 @@ def _restructure_completed(results, options, image_refs=None):
                 warnings.append(tr('第 {page} 页重组后的图片资源无法唯一关联：{reference}', page=record["page"], reference=ref))
         prepared.append((record, raw, blocks, markdown, warnings))
     for record, raw, blocks, markdown, warnings in prepared:
+        # Searchable PDFs and paged CSV must keep continuation text on its original page.
+        fields = ("bbox", "content", "category", "categoryName")
+        source_blocks = [{k: b.get(k) for k in fields} for b in record.get("blocks", [])]
+        if source_blocks != [{k: b.get(k) for k in fields} for b in blocks]:
+            record["sourceBlocks"] = source_blocks
         record.update(raw=raw, blocks=blocks, markdown=markdown, text="\n".join(b["content"] for b in blocks if b["content"].strip()))
     page_warnings = {id(record): warnings for record, _, _, _, warnings in prepared}
     for result in results:

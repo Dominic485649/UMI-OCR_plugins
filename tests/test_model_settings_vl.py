@@ -52,6 +52,62 @@ class VLTests(unittest.TestCase):
         Image.new("RGB", size, "white").save(target)
         return target
 
+    def test_cached_multiformat_export(self):
+        import csv
+        import fitz
+        from win32_PaddleOCRVL_1_6.page import StructuredDocumentPage
+        source = self.root / "报告.pdf"
+        with fitz.open() as original:
+            original.new_page(width=200, height=300)
+            rotated = original.new_page(width=240, height=340)
+            rotated.draw_rect(fitz.Rect(20, 20, 150, 90), fill=(0, 0.4, 1))
+            rotated.set_cropbox(fitz.Rect(10, 10, 220, 320))
+            rotated.set_rotation(90)
+            original.new_page()
+            original.save(source)
+        with fitz.open(source) as original:
+            rect = original[1].rect
+            background = original[1].get_pixmap().samples
+        block = {"bbox": [[40, 20], [320, 20], [320, 90], [40, 90]], "content": "Hello 中文"}
+        table = {"category": "table", "content": '<table><tr><td rowspan="2">A,B</td><td colspan="2">第二列</td></tr><tr><td>C</td><td>D</td></tr></table>',
+                 "bbox": [[40, 95], [320, 95], [320, 140], [40, 140]]}
+        pages = [{"page": 2, "width": rect.width * 2, "height": rect.height * 2,
+                  "blocks": [block, table], "text": block["content"], "markdown": block["content"]},
+                 {"page": 3, "width": 595, "height": 842, "blocks": [], "text": "", "markdown": ""}]
+        result = {"code": 100, "metadata": {"source": str(source)}, "data": {"pages": pages},
+                  "markdown": "## Hello 中文"}
+        controller = StructuredDocumentPage("test", None)
+        formats = ["md", "json", "jsonl", "csv", "layered", "text"]
+        exported = controller.exportResult(result, "", {"formats": formats, "ignoreBlank": True})
+        self.assertTrue(exported["ok"], exported)
+        dest = source.parent / "报告"
+        self.assertEqual(len(list(dest.iterdir())), 6)
+        self.assertEqual(json.loads((dest/"报告.jsonl").read_text("utf8"))["page"], 2)
+        self.assertEqual(len(json.loads((dest/"报告.json").read_text("utf8"))["data"]["pages"]), 1)
+        self.assertEqual((dest/"报告.md").read_text("utf8"), "## Hello 中文")
+        with (dest/"报告.csv").open(encoding="utf-8-sig", newline="") as f:
+            self.assertEqual(list(csv.reader(f))[-2:], [["2", "", "A,B", "第二列", ""], ["2", "", "", "C", "D"]])
+        with fitz.open(dest/"报告.layered.pdf") as pdf:
+            self.assertEqual(len(pdf), 1)
+            self.assertEqual(pdf[0].get_pixmap().samples, background)
+            hits = pdf[0].search_for("Hello")
+            self.assertTrue(hits)
+            position = hits[0] * pdf[0].rotation_matrix
+            self.assertAlmostEqual(position.x0, 20, delta=2)
+            self.assertLess(position.y1, 47)
+        with fitz.open(dest/"报告.text.pdf") as pdf:
+            self.assertIn("中文", pdf[0].get_text())
+            self.assertFalse(pdf[0].get_images())
+        self.assertTrue(controller.exportResult(result, "", {"formats": ["layered"], "ignoreBlank": False})["ok"])
+        with fitz.open(dest/"报告.layered.pdf") as pdf:
+            self.assertEqual(len(pdf), 2)
+        before = (dest/"报告.md").read_bytes()
+        source.unlink()
+        result["markdown"] = "new"
+        self.assertFalse(controller.exportResult(result, dest, {"formats": ["md","layered"]})["ok"])
+        self.assertEqual((dest/"报告.md").read_bytes(), before)
+        self.assertFalse(controller.exportResult(result, dest, {"formats": []})["ok"])
+
     def test_all_user_chinese_messages_are_stable_templates(self):
         import ast
         import re
@@ -163,8 +219,13 @@ class VLTests(unittest.TestCase):
         self.assertNotIn("cudaDevice", pipeline)
         self.assertEqual(pipeline["layoutDevice"]["default"], "gpu")
         self.assertEqual(pipeline["layoutAdapterIndex"]["default"], -1)
-        for capability in (ocr, document):
-            self.assertEqual(capability["config"]["local_options"]["maxOutputTokens"]["default"], 32768)
+        self.assertEqual(ocr["config"]["local_options"]["maxOutputTokens"]["default"], 32768)
+        options = document["config"]["local_options"]
+        self.assertEqual(options["maxOutputTokens"]["default"], 16384)
+        self.assertEqual(options["pageRange"]["default"], "1:max")
+        for key in ("layoutDeform", "recognizeCharts", "recognizeSeals", "ocrImageBlocks"):
+            self.assertIs(options[key]["default"], True)
+        self.assertEqual(options["layoutDeform"]["title"], "页面形变矫正")
         self.assertIn("服务端最大输出 token", document["config"]["local_options"]["maxOutputTokens"]["toolTip"])
         self.assertEqual(self.checks.endpoint({"service.host": "0.0.0.0", "service.port": 18888}), ("127.0.0.1", 18888, "http://127.0.0.1:18888/v1"))
         self.assertEqual(self.checks.endpoint({})[1], 9931)
@@ -258,6 +319,16 @@ class VLTests(unittest.TestCase):
                 self.budgets.check_file(empty, self.budgets.MAX_DOCUMENT_FILE_BYTES)
             self.assertEqual(self.checks.tr("张量 {name} 的形状或类型不匹配。", name="x"),
                              "Shape or type mismatch for tensor x.")
+
+    def test_document_page_bounds(self):
+        selected = self.budgets.selected_pages
+        self.assertEqual(selected("1:max", 4), [1, 2, 3, 4])
+        self.assertEqual(selected("2:max", 4), [2, 3, 4])
+        self.assertEqual(selected("max:max", 4), [4])
+        self.assertEqual(selected("37:38", 466), [37, 38])
+        for value in ("0:1", "max:1", "3:2", "1:Max", "m:2", "1:2.5", "1:", "1e1:14"):
+            with self.assertRaises(self.budgets.BudgetError, msg=value):
+                selected(value, 4)
 
     def test_joint_budget(self):
         default = self.checks.resourceBudget(self.checks.mergeArgd({}))

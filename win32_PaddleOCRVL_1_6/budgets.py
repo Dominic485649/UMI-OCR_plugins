@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import re
 import time
 from pathlib import Path
 
@@ -100,18 +101,32 @@ def split_box(box):
     return [(x1, y1, x2, middle + overlap), (x1, middle - overlap, x2, y2)]
 
 
+def page_bounds(value):
+    if value is None:
+        return 1, "max"
+    if isinstance(value, str) and re.fullmatch(r"(?:[0-9]+|max):(?:[0-9]+|max)", value):
+        try:
+            start, end = (v if v == "max" else int(v) for v in value.split(":"))
+        except ValueError as exc:
+            raise BudgetError(tr("INVALID_PAGE_RANGE：页码过大。")) from exc
+    elif isinstance(value, (list, tuple)) and len(value) == 2 and all(type(v) is int for v in value):
+        start, end = value
+    else:
+        raise BudgetError(tr("INVALID_PAGE_RANGE：起止页只能填写正整数或 max。"))
+    if (start != "max" and start < 1 or end != "max" and end < 1
+            or type(start) is int and type(end) is int and end < start):
+        raise BudgetError(tr("INVALID_PAGE_RANGE：请检查起止页的顺序和页码。"))
+    return start, end
+
+
 def selected_pages(page_range, count):
     if count < 1:
         return []
-    if page_range is None:
-        start, end = 1, count
-    else:
-        if not isinstance(page_range, (list, tuple)) or len(page_range) != 2 or any(type(v) is not int for v in page_range):
-            raise BudgetError(tr('INVALID_PAGE_RANGE：页范围必须是 [起始页, 结束页] 两个整数。'))
-        start, end = page_range
-        if start < 1 or end < start or start > count:
-            raise BudgetError(tr('INVALID_PAGE_RANGE：页范围超出文档，请检查原始页号。'))
-        end = min(end, count)
+    first, last = page_bounds(page_range)
+    start = count if first == "max" else first
+    end = count if last == "max" else min(last, count)
+    if start > end:
+        raise BudgetError(tr('INVALID_PAGE_RANGE：页范围超出文档，请检查原始页号。'))
     if end - start + 1 > MAX_DOCUMENT_PAGES:
         raise BudgetError(tr('DOCUMENT_PAGE_BUDGET：每个任务最多处理 500 页，请缩小页范围。'))
     return list(range(start, end + 1))

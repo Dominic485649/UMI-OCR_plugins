@@ -105,7 +105,7 @@ def create(runtime, config, remaining):
                 from vision.coordinates import restore_polygon
                 options = preprocess_options or {}
                 if document:
-                    kwargs["use_layout_deform"] = bool(options.get("layoutDeform", False))
+                    kwargs["use_layout_deform"] = bool(options.get("layoutDeform", True))
                 flags = dict(docOrientation=options.get("docOrientation", True),
                              useDocUnwarping=options.get("undistort", True) and not kwargs.get("use_layout_deform", False))
                 if not any(flags.values()):
