@@ -106,31 +106,6 @@ class RuntimeService:
         with self._lock:
             return self._isOwnedRunning()
 
-    def fitMemory(self, argd):
-        budget = checks.resourceBudget(argd, local=False)
-        settings = dict(argd)
-        requested = budget["contextLength"]
-        device = os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0]
-        try:
-            result = subprocess.check_output(
-                ["nvidia-smi", "-i", device, "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-                timeout=4, creationflags=subprocess.CREATE_NO_WINDOW)
-            free = int(result.strip())
-        except (OSError, ValueError, subprocess.SubprocessError):
-            raise CheckError(tr("无法读取可用显存，请检查 NVIDIA 驱动。"))
-        # 16384 tokens consume 288 MiB of KV. Include layout, UVDoc and visual peak.
-        for ctx in sorted({requested,57344,49152,32768,16384,8192,4096}, reverse=True):
-            output = min(budget["maxOutputTokens"], ctx//budget["slots"]-budget["reservedInputTokens"])
-            if ctx>requested or output<256 or 3600+820+288*ctx/16384 > free:
-                continue
-            batch = min(int(argd.get("resources.batchSize",4096)),4096 if ctx>=32768 else 2048)
-            settings.update({"resources.contextLength":ctx,"resources.maxOutputTokens":output,
-                             "resources.batchSize":batch,
-                             "resources.ubatchSize":min(batch,int(argd.get("resources.ubatchSize",512)))})
-            self._effective = dict(context=ctx, output=output, batch=batch, freeMiB=free)
-            return settings
-        raise CheckError(tr("可用显存不足以预留 820 MiB，请释放显存后重试。"))
-
     def outputLimit(self, requested):
         return min(requested, self._effective.get("output",requested))
 
@@ -184,6 +159,7 @@ class RuntimeService:
         add("--jinja", supported=flags.get("jinja"), label="Jinja")
         add("--no-ui", supported=flags.get("noUi"), label="--no-ui")
         add("--verbosity", 4, flags.get("verbosity"))
+        self._effective = dict(context=budget["contextLength"], output=budget["maxOutputTokens"], batch=batch)
         self._runtimeIdentity = {**runtime["identity"], "manifestSha256": runtime["manifestSha256"]}
         return command, host, port, flags, warnings
 
@@ -218,7 +194,7 @@ class RuntimeService:
                     return checks.fail(tr("端口 {host}:{port} 已被其他进程占用。请改用空闲端口或自行退出占用程序；插件不会接管或终止它。", host=host, port=port), errorType="PORT_CONFLICT")
                 if cancel and cancel.is_set():
                     return checks.fail(tr("任务已取消。"), errorType="CANCELLED")
-                command, _, _, self._flags, warnings = self.buildCommand(self.fitMemory(merged))
+                command, _, _, self._flags, warnings = self.buildCommand(merged)
                 self._command, self._fingerprint = list(command), fingerprint
                 self._closeLog()
                 self._logFile = tempfile.NamedTemporaryFile(prefix=LOG_PREFIX, suffix=".log", dir=logRoot(), delete=False)

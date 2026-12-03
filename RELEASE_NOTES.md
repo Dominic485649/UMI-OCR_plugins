@@ -8,7 +8,7 @@
 2. 重启后进入「全局设置 → 插件管理 → PaddleOCR-VL 1.8」，分别下载或选择 `PaddleOCR-VL-1.8-GGUF.gguf` 和 `PaddleOCR-VL-1.8-GGUF-mmproj.gguf`。旧投影与新版字节数相同，插件会核验 SHA-256。
 3. 文档解析还需下载或选择 PP-DocLayoutV4 的模型根目录，其中应含 `document_layout/inference.onnx`。方向识别、去扭曲及跨页增强已内置。升级保留旧模型、设置和解锁文件。
 
-程序安装和更新共用一个包。完整 llama.cpp、CUDA 与 cuBLAS 随同一版本的 GPU 附件提供，更新器优先复用校验通过的本地运行库。
+程序安装和更新共用一个包。完整 llama.cpp、CUDA 与 cuBLAS 随同一版本的 GPU 附件提供，更新器优先复用校验通过的本地运行库。启动时直接使用配置的上下文和批次，实际加载失败会显示运行库错误。
 
 实测硬件为 NVIDIA GeForce RTX 4060 Laptop GPU（8 GB，驱动 621.40）。沿用 3.2.1 的 llama.cpp GPU 包，实测图片文字和坐标、多页表格及复杂版面。倾斜页面另在 CPU 上验证，输出保留两级标题并合并跨页表格。版面分类受内容影响，示意图可被识别为图表。
 

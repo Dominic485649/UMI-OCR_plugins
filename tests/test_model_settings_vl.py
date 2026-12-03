@@ -241,25 +241,12 @@ class VLTests(unittest.TestCase):
             with self.assertRaises(self.checks.CheckError):
                 self.checks.bundledRuntime()
 
-    def test_memory_tier_and_reserve(self):
-        service = self.runtime.RuntimeService()
-        config = self.checks.mergeArgd({})
-        with patch("subprocess.check_output", return_value=b"4708"):
-            effective = service.fitMemory(config)
-        self.assertEqual(effective["resources.contextLength"], 16384)
-        self.assertEqual(effective["resources.maxOutputTokens"], 13824)
-        self.assertEqual(effective["resources.batchSize"], 2048)
-        self.assertEqual(service.outputLimit(32000), 13824)
-        with patch("subprocess.check_output", return_value=b"4491"):
-            with self.assertRaises(self.checks.CheckError):
-                service.fitMemory(config)
-
     def test_worker_translations_and_values(self):
         empty = self.root / "empty"
         empty.touch()
         service = self.runtime.RuntimeService()
         service._logPath = str(empty)
-        service._effective = dict(context=16384, output=13824, batch=2048, freeMiB=4708)
+        service._effective = dict(context=16384, output=13824, batch=2048)
         with (
             patch.dict(sys.modules, {"plugin_i18n": None, "py_src.imports.plugin_i18n": None}),
             patch.dict(os.environ, {"UMI_PLUGIN_LANGUAGE": "en_US"}),
@@ -313,6 +300,10 @@ class VLTests(unittest.TestCase):
                 patch.object(self.checks, "checkGguf"), \
                 patch.object(self.checks, "checkServerBinary", return_value={"flags": flags}):
             commands = [service.buildCommand({"resources.gpuLayers": value})[0] for value in values]
+            configured = service.buildCommand({"resources.contextLength": 8192, "resources.maxOutputTokens": 4096, "resources.batchSize": 3072})[0]
+        for flag, expected in [("-c", "8192"), ("-n", "4096"), ("-b", "3072")]:
+            self.assertEqual(configured[configured.index(flag) + 1], expected)
+        self.assertEqual(service.outputLimit(32000), 4096)
         self.assertTrue(all(command == commands[0] for command in commands))
         self.assertEqual(commands[0][commands[0].index("-ngl") + 1], "all")
         with patch.object(self.checks, "bundledRuntimeStamp", return_value=("runtime", "stable")):
@@ -328,14 +319,14 @@ class VLTests(unittest.TestCase):
         popen.assert_not_called()
         self.assertFalse(service.get_status()["external"])
 
-    @patch("subprocess.check_output", return_value=b"6000")
+    @patch("subprocess.check_output", side_effect=AssertionError("Startup queried free VRAM"))
     def test_own_start_and_cleanup_gates(self, memory):
         service = self.runtime.RuntimeService()
         process = Mock(pid=123)
         process.poll.return_value = None
         with patch.object(self.checks, "bundledRuntime", return_value={}), patch.object(self.checks, "isPortBusy", return_value=False), patch.object(self.checks, "probeService", return_value=self.checks.ok("ready")), patch.object(service, "buildCommand", return_value=(["fixed.exe"], "127.0.0.1", 9931, {}, [])), patch.object(service, "get_execution_info", return_value={"device":"GPU"}), patch.object(self.runtime, "tempRoot", return_value=self.root), patch("subprocess.Popen", return_value=process) as spawn:
             self.assertTrue(service.ensure_ready({})["ok"])
-            memory.assert_called_once()
+            memory.assert_not_called()
             self.assertFalse(spawn.call_args.kwargs["shell"])
             service._leaseQueue.append("queued")
             self.assertFalse(service.stop_owned()["ok"])
