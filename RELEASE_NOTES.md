@@ -1,18 +1,31 @@
-# PaddleOCR-VL 插件 3.2.2 · Windows x64
+# PaddleOCR-VL 插件 v3.2.2 · Windows x64
 
-适用于 Umi-OCR 3.2.1。图片文字识别和区域识别升级至 PaddleOCR-VL 1.8，文档版面升级至 PP-DocLayoutV4，可输出四点框及阅读顺序。「V4 页面形变矫正」默认关闭，启用后根据版面几何调整区域裁切。跨页表格、标题层级和段落处理使用内置模型，可离线运行。
+本版配套 Umi-OCR v3.2.1，适用于 Windows x64。CUDA 推理需要兼容的 NVIDIA 显卡和驱动，已在 GeForce RTX 4060 Laptop GPU（8 GB）上验证。
 
-## 从 3.2.1 升级
+- **文字识别**。PaddleOCR-VL 升级至 1.8，可识别图片中的文字并标出位置。llama.cpp 按设置的上下文和批次启动。
+- **文档解析**。PP-DocLayoutV4 通过 Windows ML 检测版面，输出区域四点坐标和阅读顺序。插件内置跨页处理模型，可在 CPU 上离线合并表格、整理标题层级、衔接段落。倾斜或变形页面可在设置中开启「V4 页面形变矫正」。
 
-1. 保存当前工作，从首页更新 PaddleOCR-VL，或在同一文件夹放好程序包、配套 GPU 包及 `release.json`，选择「离线安装」。
-2. 重启后进入「全局设置 → 插件管理 → PaddleOCR-VL 1.8」，分别下载或选择 `PaddleOCR-VL-1.8-GGUF.gguf` 和 `PaddleOCR-VL-1.8-GGUF-mmproj.gguf`。旧投影与新版字节数相同，插件会核验 SHA-256。
-3. 文档解析还需下载或选择 PP-DocLayoutV4 的模型根目录，其中应含 `document_layout/inference.onnx`。方向识别、去扭曲及跨页增强已内置。升级保留旧模型、设置和解锁文件。
+## 安装
 
-程序安装和更新共用一个包。完整 llama.cpp、CUDA 与 cuBLAS 随同一版本的 GPU 附件提供，更新器优先复用校验通过的本地运行库。启动时直接使用配置的上下文和批次，实际加载失败会显示运行库错误。
+在本体首页「当前版本」找到 PaddleOCR-VL，选择「下载安装」或「检查更新」。从 3.2.1 升级时，已有 GPU 运行库校验通过即可复用。离线新装时，将下表两个归档与 `release.json` 放在同一目录，点击「离线安装」并选择该清单。[下载本体 v3.2.1](https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.1)
 
-实测硬件为 NVIDIA GeForce RTX 4060 Laptop GPU（8 GB，驱动 621.40）。沿用 3.2.1 的 llama.cpp GPU 包，实测图片文字和坐标、多页表格及复杂版面。倾斜页面另在 CPU 上验证，输出保留两级标题并合并跨页表格。版面分类受内容影响，示意图可被识别为图表。
+安装或升级后，在「全局设置 → 插件管理」下载或重新选择以下模型。旧模型和已有设置会保留。
 
-Windows x64 继续使用本体的 Python 3.15.2。PaddleX 3.8.0 的完整 OCR 依赖在该环境无法安装，插件集成其文档处理代码和官方模型。
+| 用途 | 选择的文件或目录 |
+| --- | --- |
+| 文字识别 | 主模型 `PaddleOCR-VL-1.8-GGUF.gguf` 和视觉投影 `PaddleOCR-VL-1.8-GGUF-mmproj.gguf` |
+| 完整文档解析 | 另选 `PP-DocLayoutV4-ONNX` 目录，其中应含 `document_layout/inference.onnx` |
+
+1.6 和 1.8 的视觉投影大小相同，插件会通过 SHA-256 检查所选版本。[官方 GGUF 与视觉投影](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF/tree/160d75aebaf1c56c6bd3b8b195e14d2a2b9b52a2) · [官方 V4 版面模型](https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx/tree/70eac53301e3c064b848e7c9ec89b30a6f8d65ff)
+
+## 下载与校验
+
+| 用途 | 归档 |
+| --- | --- |
+| 插件程序（安装与更新） | `Umi-OCR-Plugin_PaddleVL_v3.2.2_Windows_x64.tar.xz` |
+| GPU 运行库（llama.cpp、CUDA、cuBLAS） | `Umi-OCR-Plugin_PaddleVL_v3.2.2_Windows_x64_gpu.tar.xz` |
+
+各附件的 SHA-256 见 `SHA256SUMS.txt`，第三方许可见 `licenses.tar`。[插件源码](https://github.com/Dominic485649/UMI-OCR_plugins/tree/paddlevl-v3.2.2) · [构建说明](https://github.com/Dominic485649/UMI-OCR/blob/v3.2.1/docs/BUILD_WINDOWS_WINML.md)
 
 ---
 
