@@ -427,6 +427,26 @@ TabPage {
         visible: false
         autoLoad: false
         category_: "StructuredDocument"
+        property bool restoringOptions: false
+        onConfigurationReloaded: {
+            restoringOptions = true
+            try {
+                const session = page.callPy("sessionOptions") || {}
+                for(const key of Object.keys(valueDict)) {
+                    const option = originDict[key]
+                    // Host 3.2.1 reads old values even for unsaved options and queues first-run defaults.
+                    originDict[key] = Object.assign({}, option, {save: false})
+                    delete cacheDict[key]
+                    if(UmiSettings.contains(category_, key)) UmiSettings.remove(category_, key)
+                    setValue(key, key in session ? session[key] : option.default, true)
+                }
+            } finally {
+                restoringOptions = false
+            }
+        }
+        onValueCommitted: (key, value) => {
+            if(!restoringOptions) page.callPy("setSessionOption", key, value)
+        }
         configDict: ({
             "document": qmlapp.globalConfigs.documentManager.deploy(this, "document"),
             "output": {

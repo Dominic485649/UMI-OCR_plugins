@@ -21,6 +21,16 @@ from .runtime import tempRoot
 
 
 class StructuredDocumentPage:
+    # Page controllers are recreated on tab close. Task options live for this host process.
+    _session_options = {}
+
+    def sessionOptions(self):
+        return self._session_options.copy()
+
+    def setSessionOption(self, key, value):
+        if isinstance(key, str) and key.startswith(("document.", "output.")) and type(value) in (str, int, float, bool):
+            self._session_options[key] = value
+
     def __init__(self, ctrlKey, connector):
         self.ctrlKey = ctrlKey
         self.connector = connector
