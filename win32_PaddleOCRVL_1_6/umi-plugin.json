@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "id": "win32_PaddleOCRVL_1_6",
-  "name": "PaddleOCR-VL 1.6",
-  "version": "3.2.1",
+  "name": "PaddleOCR-VL 1.8",
+  "version": "3.2.2",
   "host_api": ">=2.11,<3.0",
   "platform": [
     "win32"
@@ -13,14 +13,14 @@
   "vendor": "Umi-OCR Plugin (independent source delivery)",
   "license": "AGPL-3.0-or-later",
   "homepage": "https://github.com/Dominic485649/UMI-OCR",
-  "description": "版面使用 Windows ML；沿用 PaddleOCR-VL 1.6 和本机 llama.cpp 区域识别。适配器、完整运行包和模型按版本分别导入；不会在启动时下载。",
+  "description": "版面使用 Windows ML；沿用 PaddleOCR-VL 1.8 和本机 llama.cpp 区域识别。适配器、完整运行包和模型按版本分别导入；不会在启动时下载。",
   "i18n": "i18n.csv",
   "services": [
     {
       "id": "paddlevl",
       "entry": "runtime:getService",
       "config": {
-        "title": "PaddleOCR-VL 1.6 模型服务",
+        "title": "PaddleOCR-VL 1.8 模型服务",
         "type": "group",
         "service": {
           "title": "本地服务",
@@ -42,7 +42,7 @@
               "GGUF 模型 (*.gguf)"
             ],
             "save": true,
-            "toolTip": "请选择 PaddleOCR-VL-1.6-GGUF.gguf。下载：https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF/tree/main 。该名称仅作提示，不会按文件名拒绝内容合法的 GGUF 模型。"
+            "toolTip": "请选择 PaddleOCR-VL-1.8-GGUF.gguf。下载：https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF/tree/main 。该名称仅作提示，不会按文件名拒绝内容合法的 GGUF 模型。"
           },
           "mmprojModel": {
             "download": "paddlevl-mmproj",
@@ -54,7 +54,7 @@
               "GGUF 视觉投影 (*.gguf)"
             ],
             "save": true,
-            "toolTip": "请选择与主模型配套的 PaddleOCR-VL-1.6-GGUF-mmproj.gguf。下载：https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF/tree/main 。仅作名称提示，不会按文件名拒绝内容合法的视觉投影 GGUF。插件不会修改此文件。"
+            "toolTip": "请选择与主模型配套的 PaddleOCR-VL-1.8-GGUF-mmproj.gguf。下载：https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF/tree/main 。仅作名称提示，不会按文件名拒绝内容合法的视觉投影 GGUF。插件不会修改此文件。"
           }
         },
         "resources": {
@@ -187,8 +187,8 @@
       "entry": "ocr_api:Api",
       "config": {
         "global_options": {
-          "title": "PaddleOCR-VL 1.6 文字识别",
-          "modelName": "PaddleOCR-VL1.6",
+          "title": "PaddleOCR-VL 1.8 文字识别",
+          "modelName": "PaddleOCR-VL1.8",
           "type": "group"
         },
         "local_options": {
@@ -219,7 +219,7 @@
       "entry": "api:Api",
       "config": {
         "global_options": {
-          "title": "PaddleOCR-VL 1.6 文档解析",
+          "title": "PaddleOCR-VL 1.8 文档解析",
           "type": "group",
           "pipeline": {
             "title": "WinML 版面检测",
@@ -255,6 +255,7 @@
         "local_options": {
           "docOrientation": {"title":"文档方向分类","default":true,"advanced":true},
           "undistort": {"uiFixed":true,"title":"文档去扭曲","default":true,"advanced":true},
+          "layoutDeform": {"title":"V4 页面形变矫正","default":false,"advanced":true,"toolTip":"使用版面模型矫正区域裁切，启用时替代文档去扭曲。"},
           "title": "文档解析设置",
           "type": "group",
           "maxOutputTokens": {
@@ -296,41 +297,41 @@
       "qml": "StructuredDocument.qml",
       "controller": "page:StructuredDocumentPage",
       "title": "文档解析",
-      "intro": "# 文档解析\n\n使用 Windows ML 版面检测和 PaddleOCR-VL 1.6 区域识别，输出 Markdown 和结构化 JSON。首次使用请在全局设置中下载或导入模型。"
+      "intro": "# 文档解析\n\n使用 Windows ML 版面检测和 PaddleOCR-VL 1.8 区域识别，输出 Markdown 和结构化 JSON。首次使用请在全局设置中下载或导入模型。"
     }
   ],
   "model_downloads": {
     "paddlevl-main": {
-      "title": "PaddleOCR-VL 1.6 主 GGUF",
+      "title": "PaddleOCR-VL 1.8 主 GGUF",
       "kind": "file",
-      "destination": "PaddleOCR-VL-1.6-GGUF.gguf",
+      "destination": "PaddleOCR-VL-1.8-GGUF.gguf",
       "files": [{
-        "name": "PaddleOCR-VL-1.6-GGUF.gguf",
-        "url": "https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF/resolve/511b09642bb324401f15f97cc23bc67e8f0a291d/PaddleOCR-VL-1.6-GGUF.gguf",
-        "bytes": 935769056,
-        "sha256": "f3ae46ec885050acf4b3d31944431e1fd90d50664fb09126af4a3c050ba14ee8"
+        "name": "PaddleOCR-VL-1.8-GGUF.gguf",
+        "url": "https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF/resolve/160d75aebaf1c56c6bd3b8b195e14d2a2b9b52a2/PaddleOCR-VL-1.8-GGUF.gguf",
+        "bytes": 935768736,
+        "sha256": "01583c92c074f87c87b6b79f40097848fdc79c752eb312dd77dfed4af61414ac"
       }]
     },
     "paddlevl-mmproj": {
-      "title": "PaddleOCR-VL 1.6 视觉投影 GGUF",
+      "title": "PaddleOCR-VL 1.8 视觉投影 GGUF",
       "kind": "file",
-      "destination": "PaddleOCR-VL-1.6-GGUF-mmproj.gguf",
+      "destination": "PaddleOCR-VL-1.8-GGUF-mmproj.gguf",
       "files": [{
-        "name": "PaddleOCR-VL-1.6-GGUF-mmproj.gguf",
-        "url": "https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF/resolve/511b09642bb324401f15f97cc23bc67e8f0a291d/PaddleOCR-VL-1.6-GGUF-mmproj.gguf",
+        "name": "PaddleOCR-VL-1.8-GGUF-mmproj.gguf",
+        "url": "https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF/resolve/160d75aebaf1c56c6bd3b8b195e14d2a2b9b52a2/PaddleOCR-VL-1.8-GGUF-mmproj.gguf",
         "bytes": 881770560,
-        "sha256": "204d757d7610d9b3faab10d506d69e5b244e32bf765e2bab2d0167e65e0a058a"
+        "sha256": "7562bdda11508e21e988791409a01b2e65a7e7dd97d8ecd5baec475ec76ab567"
       }]
     },
     "paddlevl-layout": {
-      "title": "PP-DocLayoutV3 ONNX 版面模型",
+      "title": "PP-DocLayoutV4 ONNX 版面模型",
       "kind": "directory",
-      "destination": "PP-DocLayoutV3-ONNX",
+      "destination": "PP-DocLayoutV4-ONNX",
       "files": [{
         "name": "document_layout/inference.onnx",
-        "url": "https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx/resolve/46bbdf188bb0a772c08aed74882ce7e51a8f1ea6/inference.onnx",
-        "bytes": 130502049,
-        "sha256": "45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba"
+        "url": "https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx/resolve/70eac53301e3c064b848e7c9ec89b30a6f8d65ff/inference.onnx",
+        "bytes": 136864450,
+        "sha256": "88729081d05408c7435a0c8766dc62f03d655767cca220bae00742e7a0cdf49a"
       }]
     }
   },
@@ -340,7 +341,7 @@
     "vendor_dirs": [],
     "closure_lock": "winml-runtime.json",
     "vl_pipeline": "winml-ort-v1",
-    "winml_bundle_sha256": "82a8750ba8c2d9afe39039a84ed64e114879c35e1b3283fa9c415af42ddf599c",
+    "winml_bundle_sha256": "178b581ca55cdd26ac6fa338301a4f5bf53c21e0a39a51d92d54d0dfdf58c1a5",
     "process_boundary": {
       "type": "separate-worker-stdio-ipc",
       "entry": "worker.py",

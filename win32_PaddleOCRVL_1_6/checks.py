@@ -18,6 +18,7 @@
 哪里、装哪个版本——而不是只丢一个错误码。这是本模块存在的理由。
 """
 
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -43,11 +44,11 @@ GGUF_MAGIC = b"GGUF"
 GGUF_MIN_VERSION = 3
 GGUF_MAX_VERSION = 3
 
-# 依赖版本下限。低于这些版本没有 v1.6 流水线，或者版面检测子模块的
+# 依赖版本下限。低于这些版本没有 v1.8 流水线，或者版面检测子模块的
 # 配置键名不同，硬跑只会得到难以解释的 KeyError。
 REQUIRED_PACKAGES = (
-    ("paddleocr", (3, 7, 0)),
-    ("paddlex", (3, 7, 2)),
+    ("paddleocr", (3, 8, 0)),
+    ("paddlex", (3, 8, 0)),
     ("paddle", (0, 0, 0)),
 )
 
@@ -134,7 +135,7 @@ def layoutWorkerConfig(argd):
             from winml_layout import verify_model
         raw = argd.get(key)
         if not isinstance(raw, str) or not raw.strip():
-            raise CheckError(tr('请选择含 document_layout/inference.onnx 的 PP-DocLayoutV3 ONNX 模型根。'), option=key)
+            raise CheckError(tr('请选择含 document_layout/inference.onnx 的 PP-DocLayoutV4 ONNX 模型根。'), option=key)
         try:
             layout = verify_model(Path(raw).expanduser(), digest=False)
         except (OSError, ValueError) as exc:
@@ -565,6 +566,12 @@ def readGgufHeader(path, maxKeys=512):
     return info
 
 
+@lru_cache(maxsize=8)
+def _gguf_digest(path, size, mtime_ns, ctime_ns):
+    with open(path, "rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def checkGguf(path, title, expectProjector=False):
     """校验 GGUF 容器版本，并粗判主模型 / 投影文件是否放反了。"""
     info = readGgufHeader(path)
@@ -601,6 +608,14 @@ def checkGguf(path, title, expectProjector=False):
             path=path,
             architecture=info["architecture"],
         )
+    resource = "paddlevl-mmproj" if expectProjector else "paddlevl-main"
+    option = "service.mmprojModel" if expectProjector else "service.mainModel"
+    expected = loadManifest()["model_downloads"][resource]["files"][0]
+    stamp = os.stat(path)
+    if (stamp.st_size != expected["bytes"] or
+            _gguf_digest(os.path.abspath(path), stamp.st_size, stamp.st_mtime_ns, stamp.st_ctime_ns) != expected["sha256"]):
+        raise CheckError(tr('请在【{title}】下载或导入官方 1.8 文件 {filename}。当前文件与该版本不匹配。',
+                            title=title, filename=expected["name"]), option=option, path=path)
     return info
 
 

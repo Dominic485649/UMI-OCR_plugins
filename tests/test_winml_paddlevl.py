@@ -66,9 +66,12 @@ class WindowsMlLayoutContract(unittest.TestCase):
                                                for name, shape in layout.INPUTS.items()],
                                    'outputs': [{'name': name, 'type': dtype, 'shape': shape}
                                                for name, (dtype, shape) in layout.OUTPUTS.items()]}
-        worker.run.return_value = {'fetch_name_0': np.array([[22, .98, 2, 4, 20, 30, 0]], np.float32),
+        worker.run.return_value = {'fetch_name_0': np.array([[22, .98, 2, 4, 18, 5, 20, 26, 2, 28]], np.float32),
                                   'fetch_name_1': np.array([1], np.int32),
-                                  'fetch_name_2': np.ones((1, 200, 200), np.int32)}
+                                  'fetch_name_2': np.arange(300, dtype=np.int64)[None, :],
+                                  'fetch_name_3': np.zeros((1, 300, 300), np.float32),
+                                  'fetch_name_4': np.zeros((1, 300, 300), np.float32),
+                                  'fetch_name_5': np.zeros((1, 5), np.float32)}
         predictor = layout.LayoutPredictor(worker, {'threshold': .5, 'layout_nms': False,
                                             'layout_unclip_ratio': 1, 'layout_merge_bboxes_mode': 'large'}, lambda: 2)
         polygon = [[2, 4], [18, 5], [20, 26], [16, 30], [2, 28]]
@@ -84,6 +87,23 @@ class WindowsMlLayoutContract(unittest.TestCase):
         self.assertNotIn('input_img', public)
         self.assertEqual(public['boxes'], boxes)
         self.assertLess(len(json.dumps(public)), 1024)
+
+
+    def test_equal_size_projector_is_verified_by_content(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/"renamed.gguf"
+            good = b"new eighteen"
+            row = {"bytes": len(good), "sha256": hashlib.sha256(good).hexdigest(), "name": "1.8-mmproj.gguf"}
+            manifest = {"model_downloads": {"paddlevl-mmproj": {"files": [row]}}}
+            header = {"version": 3, "architecture": "clip", "keys": []}
+            with patch.object(checks, "loadManifest", return_value=manifest), patch.object(checks, "readGgufHeader", return_value=header):
+                path.write_bytes(b"x" * len(good))
+                with self.assertRaises(checks.CheckError) as error:
+                    checks.checkGguf(path, "mmproj", True)
+                self.assertEqual(error.exception.details["option"], "service.mmprojModel")
+                path.write_bytes(good)
+                self.assertEqual(checks.checkGguf(path, "mmproj", True), header)
 
 
 class SharedServiceCancellation(unittest.TestCase):

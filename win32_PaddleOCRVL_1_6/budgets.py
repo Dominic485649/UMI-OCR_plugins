@@ -118,7 +118,7 @@ def selected_pages(page_range, count):
 
 
 @contextlib.contextmanager
-def document_pages(source, page_range, temp_dir, deadline, prepared=False):
+def document_pages(source, page_range, temp_dir, deadline, prepared=False, retain_pages=False):
     """Render only selected pages in the worker, bounded before allocation."""
     from PIL import Image
     source, temp_dir = Path(source), Path(temp_dir)
@@ -146,7 +146,8 @@ def document_pages(source, page_range, temp_dir, deadline, prepared=False):
                         remaining(deadline, 1)
                         yield number, target
                     finally:
-                        target.unlink(missing_ok=True)
+                        if not retain_pages:
+                            target.unlink(missing_ok=True)
             with contextlib.closing(iterate()) as pages:
                 yield selection, pages
     else:
@@ -181,5 +182,6 @@ def document_pages(source, page_range, temp_dir, deadline, prepared=False):
                     try:
                         yield number, target
                     finally:
-                        target.unlink(missing_ok=True)
+                        if not retain_pages:
+                            target.unlink(missing_ok=True)
             yield selection, iterate()

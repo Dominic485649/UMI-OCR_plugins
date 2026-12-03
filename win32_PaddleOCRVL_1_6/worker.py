@@ -1,4 +1,4 @@
-"""Private PaddleOCR-VL 1.6 Pipeline worker.
+"""Private PaddleOCR-VL 1.8 Pipeline worker.
 
 The host process never imports Paddle/PaddleX.  This child owns the official
 PaddleOCR-VL pipeline and talks to its shared llama.cpp server over the
@@ -327,7 +327,7 @@ def _probe_dependencies(config):
         "paddlex": str(getattr(paddlex, "__version__", "unknown")),
         "cudaCompiled": bool(paddle.is_compiled_with_cuda()),
     }
-    required = {"paddleocr": (3, 7, 0), "paddlex": (3, 7, 2)}
+    required = {"paddleocr": (3, 8, 0), "paddlex": (3, 8, 0)}
     for package, minimum in required.items():
         raw = details[package]
         parts = []
@@ -381,18 +381,18 @@ def _create_document_engine(config):
     if not (layout_dir / "inference.json").is_file():
         raise FileNotFoundError(tr('版面检测模型目录缺少 inference.json: {layout_dir}', layout_dir=layout_dir))
     _device_check(config.get("device", "gpu:0"))
-    pipeline = load_pipeline_config("PaddleOCR-VL-1.6")
+    pipeline = load_pipeline_config("PaddleOCR-VL-1.8")
     pipeline["SubModules"]["LayoutDetection"]["model_dir"] = str(layout_dir)
     _client_kwargs(pipeline, config.get("timeout", 120))
     engine = PaddleOCRVL(
-        pipeline_version="v1.6",
+        pipeline_version="v1.8",
         vl_rec_backend="llama-cpp-server",
         vl_rec_server_url=str(config["baseUrl"]),
         vl_rec_api_model_name="paddlevl",
         layout_detection_model_dir=str(layout_dir),
         vl_rec_max_concurrency=1,
         use_layout_detection=True,
-        # The v1.6 config defaults these three to false.  Document mode is
+        # The v1.8 config defaults these three to false.  Document mode is
         # explicitly the full layout product: charts, seals and image regions
         # are therefore sent through the same VLM flow instead of being left
         # as unprocessed layout-only boxes.
@@ -443,7 +443,8 @@ def _install_document_failure_isolation(engine):
         if vlm_kwargs.get("max_new_tokens") is None:
             vlm_kwargs["max_new_tokens"] = 4096
         for pixel_key, pixel_info in batch_dict_by_pixel.items():
-            min_px, max_px = pixel_key
+            min_px, max_px = pixel_key[:2]
+            is_table = len(pixel_key) == 3 and pixel_key[2] == "table"
             kwargs = {
                 "use_cache": True,
                 "min_pixels": min_px,
@@ -468,7 +469,7 @@ def _install_document_failure_isolation(engine):
                         candidates = list(
                             self.vl_rec_model.predict(
                                 [payload],
-                                skip_special_tokens=False if has_spotting else True,
+                                skip_special_tokens=not (has_spotting or is_table),
                                 **kwargs,
                             )
                         )
@@ -517,14 +518,14 @@ def _create_spotting_engine(config):
     from paddleocr import PaddleOCRVL
     from paddlex.inference import load_pipeline_config
 
-    pipeline = _client_kwargs(load_pipeline_config("PaddleOCR-VL-1.6"), config.get("timeout", 120))
+    pipeline = _client_kwargs(load_pipeline_config("PaddleOCR-VL-1.8"), config.get("timeout", 120))
 
     # Do not give the spotting path a layout model directory.  It must use the
     # official no-layout flow, whose prompt_label="spotting" applies
     # pre_process_for_spotting (2x LANCZOS below 1500x1500) and the official
     # 1605632 pixel visual budget.
     engine = PaddleOCRVL(
-        pipeline_version="v1.6",
+        pipeline_version="v1.8",
         vl_rec_backend="llama-cpp-server",
         vl_rec_server_url=str(config["baseUrl"]),
         vl_rec_api_model_name="paddlevl",
@@ -784,7 +785,7 @@ def _spotting(request):
     partial = bool(failed_tiles or warnings)
     return {"code": 100 if blocks or partial else 101, "data": blocks, "warnings": warnings, "partial": partial,
         "confidenceSupported": False,
-        "metadata": {"source": str(request.get("originalPath") or source), "pipeline": "PaddleOCR-VL-1.6", "mode": tr('文字识别'), "failedTiles": failed_tiles,
+        "metadata": {"source": str(request.get("originalPath") or source), "pipeline": "PaddleOCR-VL-1.8", "mode": tr('文字识别'), "failedTiles": failed_tiles,
             "textRecognition": {"sourceWidth": width, "sourceHeight": height, "coordinateScale": 1.0,
                 "imageMaxPixels": SPOTTING_MAX_PIXELS, "minPixels": SPOTTING_MIN_PIXELS, "initialTiles": len(boxes), "calls": calls,
                 "tiles": records, "overlapPixels": budgets.TILE_OVERLAP}}}
@@ -1030,7 +1031,7 @@ def _document_page(source, options, original_page):
         return {
             "code": 101, "text": "", "markdown": "", "warnings": [],
             "data": {"schemaVersion": 1, "pages": [], "blocks": [], "assets": []},
-            "metadata": {"source": str(source), "pipeline": "PaddleOCR-VL-1.6"},
+            "metadata": {"source": str(source), "pipeline": "PaddleOCR-VL-1.8"},
         }
 
     # This is the official page-level layout / crop / reading-order pipeline.
@@ -1164,7 +1165,7 @@ def _document_page(source, options, original_page):
         return {
             "code": 101, "text": "", "markdown": "", "warnings": warnings,
             "data": {"schemaVersion": 1, "pages": page_data, "blocks": [], "assets": assets},
-            "metadata": {"source": str(source), "pipeline": "PaddleOCR-VL-1.6"},
+            "metadata": {"source": str(source), "pipeline": "PaddleOCR-VL-1.8"},
         }
     data = {
         "schemaVersion": 1,
@@ -1193,7 +1194,7 @@ def _document_page(source, options, original_page):
             "sourceStem": source.stem,
             "pageCount": len(page_data),
             "blockCount": len(flat_blocks),
-            "pipeline": "PaddleOCR-VL-1.6",
+            "pipeline": "PaddleOCR-VL-1.8",
             "partialBlocks": partial_blocks,
             "mode": tr('文档解析'),
             "useLayoutDetection": True,
@@ -1231,7 +1232,7 @@ def _combine_document(source, results, failed_pages, total):
         "data": {"schemaVersion": 1, "pages": pages, "blocks": blocks, "assets": assets, "text": text, "markdown": markdown},
         "metadata": {"schema": "DocumentResultV1", "source": str(source), "sourceStem": source.stem,
             "pageCount": len(pages), "selectedPageCount": total, "blockCount": len(blocks),
-            "pipeline": "PaddleOCR-VL-1.6", "partialBlocks": partial_blocks, "failedPages": failed_pages,
+            "pipeline": "PaddleOCR-VL-1.8", "partialBlocks": partial_blocks, "failedPages": failed_pages,
             "mode": tr('文档解析'), "useLayoutDetection": True, "processBoundary": "separate-worker-stdio-ipc"}}
 
 
@@ -1300,6 +1301,7 @@ def _restructure_completed(results, options, image_refs=None):
                 if warning not in result.setdefault("warnings", []):
                     result["warnings"].append(warning)
         result["data"]["blocks"] = [{"page": page["page"], **block} for page in result["data"]["pages"] for block in page["blocks"]]
+    return all(callable(getattr(page, "_markdown_postprocess", None)) for page in restructured)
 
 
 def _document(request):
@@ -1313,7 +1315,8 @@ def _document(request):
     results, failures, selection = [], [], []
     with tempfile.TemporaryDirectory(prefix="document-pages-", dir=_work_root()) as temporary:
         with budgets.document_pages(source, options.get("pageRange"), temporary, _task_deadline,
-                                    prepared=bool(request.get("preparedInput"))) as (selection, inputs):
+                                    prepared=bool(request.get("preparedInput")),
+                                    retain_pages=bool(options.get("mergeTables", True) and options.get("relevelTitles", True))) as (selection, inputs):
             iterator = iter(inputs)
             try:
                 for number in selection:
@@ -1347,17 +1350,19 @@ def _document(request):
                 close = getattr(iterator, "close", None)
                 if callable(close):
                     close()
+        try:
+            enhanced = _restructure_completed(results, options, image_refs)
+        except Exception as exc:
+            enhanced = False
+            if results:
+                results[0].setdefault("warnings", []).append(tr("跨页重组失败，已保留逐页结果：{error}", error=str(exc)))
     if not results and failures:
         return {"code": 908 if time.monotonic() >= _task_deadline else 904,
             "data": tr("文档没有页面成功解析，请检查模型服务、输入文件与执行预算。"), "partial": False,
             "warnings": [item["error"] for item in failures], "metadata": {"failedPages": failures},
             "errorType": "TASK_DEADLINE" if time.monotonic() >= _task_deadline else "PIPELINE_ERROR"}
-    try:
-        _restructure_completed(results, options, image_refs)
-    except Exception as exc:
-        if results:
-            results[0].setdefault("warnings", []).append(tr("跨页重组失败，已保留逐页结果：{error}", error=str(exc)))
     final = _combine_document(original_source, results, failures, len(selection))
+    final["metadata"]["documentPostprocess"] = bool(enhanced)
     final["metadata"]["concatenatePages"] = bool(options.get("concatenatePages", True))
     if _asset_output_root is not None:
         final["metadata"]["assetBudget"] = {"bytes": _asset_output_bytes, "count": _asset_output_count,

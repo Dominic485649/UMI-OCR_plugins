@@ -1,3 +1,20 @@
+# PaddleOCR-VL 插件 3.2.2 · Windows x64
+
+适用于 Umi-OCR 3.2.1。图片文字识别和区域识别升级至 PaddleOCR-VL 1.8，文档版面升级至 PP-DocLayoutV4，可输出四点框及阅读顺序。「V4 页面形变矫正」默认关闭，启用后根据版面几何调整区域裁切。跨页表格、标题层级和段落处理使用内置模型，可离线运行。
+
+## 从 3.2.1 升级
+
+1. 保存当前工作，从首页更新 PaddleOCR-VL，或在同一文件夹放好程序包、配套 GPU 包及 `release.json`，选择「离线安装」。
+2. 重启后进入「全局设置 → 插件管理 → PaddleOCR-VL 1.8」，分别下载或选择 `PaddleOCR-VL-1.8-GGUF.gguf` 和 `PaddleOCR-VL-1.8-GGUF-mmproj.gguf`。旧投影与新版字节数相同，插件会核验 SHA-256。
+3. 文档解析还需下载或选择 PP-DocLayoutV4 的模型根目录，其中应含 `document_layout/inference.onnx`。方向识别、去扭曲及跨页增强已内置。升级保留旧模型、设置和解锁文件。
+
+程序安装和更新共用一个包。完整 llama.cpp、CUDA 与 cuBLAS 随同一版本的 GPU 附件提供，更新器优先复用校验通过的本地运行库。
+
+
+[官方主模型和视觉投影](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF/tree/160d75aebaf1c56c6bd3b8b195e14d2a2b9b52a2) · [官方 V4 版面模型](https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx/tree/70eac53301e3c064b848e7c9ec89b30a6f8d65ff)
+
+---
+
 # Umi-OCR 3.2.1 · Windows x64
 
 把本体解压到空目录并运行 Umi-OCR.exe。在首页“当前版本”选择插件下载安装，也可逐项检查更新。请在安装前导出结果，安装完成会重启。富文本预览需要系统 WebView2。

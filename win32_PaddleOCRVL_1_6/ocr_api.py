@@ -1,4 +1,4 @@
-"""PaddleOCR-VL 1.6 Spotting OCR capability for MissionOCR."""
+"""PaddleOCR-VL 1.8 Spotting OCR capability for MissionOCR."""
 
 from __future__ import annotations
 

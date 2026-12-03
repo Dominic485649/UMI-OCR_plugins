@@ -144,8 +144,8 @@ class VLTests(unittest.TestCase):
         self.assertEqual(service["service"]["mainModel"]["download"], "paddlevl-main")
         self.assertEqual(service["service"]["mmprojModel"]["download"], "paddlevl-mmproj")
         self.assertNotIn("gpuLayers", service["resources"])
-        self.assertIn("PaddleOCR-VL-1.6-GGUF.gguf", service["service"]["mainModel"]["toolTip"])
-        self.assertIn("PaddleOCR-VL-1.6-GGUF-mmproj.gguf", service["service"]["mmprojModel"]["toolTip"])
+        self.assertIn("PaddleOCR-VL-1.8-GGUF.gguf", service["service"]["mainModel"]["toolTip"])
+        self.assertIn("PaddleOCR-VL-1.8-GGUF-mmproj.gguf", service["service"]["mmprojModel"]["toolTip"])
         self.assertEqual(service["resources"]["maxOutputTokens"]["default"], 32768)
         self.assertIn("服务端最大输出 token", service["resources"]["maxOutputTokens"]["toolTip"])
         for key in self.checks.RETIRED_KEYS:

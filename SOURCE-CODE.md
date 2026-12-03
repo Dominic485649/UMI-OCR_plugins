@@ -1,3 +1,11 @@
+# PaddleOCR-VL 插件 3.2.2
+
+插件保留 Python 3.15 和 Host API 2.11。文档流程取自 PaddleX 3.8.0，来源、上游文件摘要与离线模型包摘要见 `win32_PaddleOCRVL_1_6/doc_core/UPSTREAM.json`。文档后处理在插件内执行，三份用户模型通过插件清单中的固定官方修订获取。
+
+在 Windows x64 CPython 3.15 环境，PaddleX 3.8.0 官方 wheel 要求 NumPy <2.4，该范围缺少匹配的 cp315 wheel。故沿用宿主兼容层并对齐官方 3.8.0 文档代码。
+
+构建使用 3.2.1 已校验的 Windows ML 和 llama.cpp 输入。从 PyPI 获取 `tools/vl-postprocess-wheels.json` 列出的 Windows wheels，将它们和上游 `docPostprocess.bundle`（本地名 `postprocess.tar.gz`）放到独立暂存目录的 `inputs/`。在已有干净 3.2.1 暂存树上运行 `python tools/build_portable.py paddlevl <stage> --refresh`。程序包和 GPU 包由本体仓库的 `build/tools/release_component.py` 生成。保留 PaddleX 的 Apache-2.0 文件头，附带各 wheel 自带的许可。下文保留先前版本的来源说明。
+
 # 3.2.1 源码与依赖
 
 本体源码位于 [UMI-OCR](https://github.com/Dominic485649/UMI-OCR)，插件源码位于 [UMI-OCR_plugins](https://github.com/Dominic485649/UMI-OCR_plugins)。各组件对应源码见各自发布标签。本体提供共享的 [zimg 3.0.6](https://github.com/sekrit-twc/zimg/tree/release-3.0.6) Spline36，桥接代码和锁定构建步骤见本体 build/windows/Build-Spline.ps1。Windows x64 共用 Python 3.15.2，Host API 2.11。下载与构建输入见本体 build/portable-windows.lock、插件 portable-windows.lock 和原生依赖锁。可用同版本 PyPI 项目页查阅 wheel 的上游源码链接。

@@ -51,7 +51,7 @@ TabPage {
         if(result && result.ok) return true
         statusText = result && result.message || qsTr("无法检查版面检测模型。")
         if(result && result.errorType === "LAYOUT_MODEL_MISSING") {
-            const hint = qsTr("请选择包含 document_layout 文件夹的模型根目录（上一级），或在设置中下载 PP-DocLayoutV3 ONNX。")
+            const hint = qsTr("请选择包含 document_layout 文件夹的模型根目录（上一级），或在设置中下载 PP-DocLayoutV4 ONNX。")
             qmlapp.popup.dialog(qsTr("需要 WinML 版面检测模型"), statusText + "\n\n" + hint, accepted => {
                 if(!accepted) return
                 const settingsPage = qmlapp.tab.openTabPageByKey("GlobalConfigsPage")

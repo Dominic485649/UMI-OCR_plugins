@@ -1,4 +1,4 @@
-"""Focused contract tests for the PaddleOCR-VL 1.6 dual-mode plugin.
+"""Focused contract tests for the PaddleOCR-VL 1.8 dual-mode plugin.
 
 These tests deliberately use a tiny HTTP server and a tiny JSON-lines worker;
 they do not import Paddle or load a GGUF.  Real GPU/Pipeline validation is a
@@ -660,7 +660,7 @@ def main():
     finally:
         server.shutdown()
         server.server_close()
-    print("PaddleOCR-VL 1.6 dual-mode plugin mock regression passed.")
+    print("PaddleOCR-VL 1.8 dual-mode plugin mock regression passed.")
 
 
 if __name__ == "__main__":

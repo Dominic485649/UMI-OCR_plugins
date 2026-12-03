@@ -1,6 +1,7 @@
 """只替换版面执行器，使用既有 PaddleX 文档编排和本机 llama.cpp 客户端。"""
 from __future__ import annotations
 
+from pathlib import Path
 from urllib.parse import urlsplit
 
 if __package__:
@@ -11,7 +12,7 @@ else:
     from winml_layout import LayoutPredictor, verify_model
 
 
-PADDLEX_VERSION = '3.7.2'
+PADDLEX_VERSION = '3.8.0'
 
 
 def _components():
@@ -66,7 +67,7 @@ def probe(runtime, config):
     if config.get('mode') == 'document':
         worker, status = _worker(runtime, config)
         with worker:
-            options = load_pipeline_config('PaddleOCR-VL-1.6')['SubModules']['LayoutDetection']
+            options = load_pipeline_config('PaddleOCR-VL-1.8')['SubModules']['LayoutDetection']
             layout = LayoutPredictor(worker, options, lambda: 30)
             result.update(layout=status, placement=layout.placement['providers'])
     return result
@@ -82,9 +83,11 @@ def create(runtime, config, remaining):
     if (endpoint.scheme != 'http' or endpoint.hostname != '127.0.0.1' or not endpoint.port
             or endpoint.username or endpoint.password or endpoint.path.rstrip('/') != '/v1' or endpoint.query or endpoint.fragment):
         raise ValueError(tr('INVALID_CONFIGURATION：区域识别仅使用本宿主拥有的本机 llama.cpp 端点。'))
-    pipeline = load_pipeline_config('PaddleOCR-VL-1.6')
+    pipeline = load_pipeline_config('PaddleOCR-VL-1.8')
     document = mode == 'document'
-    pipeline.update(use_doc_preprocessor=False, use_layout_detection=document, use_chart_recognition=document,
+    pipeline.update(use_doc_postprocess=True, doc_postprocess_device="cpu",
+                    doc_postprocess_models_dir=str(Path(__file__).parent / "resources" / "doc-postprocess"),
+                    use_doc_preprocessor=False, use_layout_detection=document, use_chart_recognition=document,
                     use_seal_recognition=document, use_ocr_for_image_block=document, format_block_content=False,
                     merge_layout_blocks=True, layout_prep_cpu_workers=0, use_queues=False)
     layout = worker = None
@@ -101,8 +104,10 @@ def create(runtime, config, remaining):
                 from vision.preprocess import Preprocessor
                 from vision.coordinates import restore_polygon
                 options = preprocess_options or {}
+                if document:
+                    kwargs["use_layout_deform"] = bool(options.get("layoutDeform", False))
                 flags = dict(docOrientation=options.get("docOrientation", True),
-                             useDocUnwarping=options.get("undistort", True))
+                             useDocUnwarping=options.get("undistort", True) and not kwargs.get("use_layout_deform", False))
                 if not any(flags.values()):
                     yield from super().predict(source, **kwargs)
                     return
@@ -133,15 +138,25 @@ def create(runtime, config, remaining):
                         block.polygon_points = restore_polygon(pts, **undo)
                         xs,ys = zip(*block.polygon_points)
                         block.bbox = [min(xs),min(ys),max(xs),max(ys)]
+                    for box in (result.get("layout_det_res") or {}).get("boxes", []):
+                        x, y, r, b = box["coordinate"]
+                        points = box.get("polygon_points")
+                        if points is None or not len(points):
+                            points = [(x,y),(r,y),(r,b),(x,b)]
+                        box["polygon_points"] = restore_polygon(points, **undo)
+                        xs, ys = zip(*box["polygon_points"])
+                        box["coordinate"] = [min(xs),min(ys),max(xs),max(ys)]
+                        if box.get("quad") is not None:
+                            box["quad"] = restore_polygon(box["quad"], **undo)
                     yield result
 
             def create_model(self, conf, **options):
                 nonlocal layout
                 model_name = conf['model_name']
-                if model_name == 'PP-DocLayoutV3' and document:
+                if model_name == 'PP-DocLayoutV4' and document:
                     layout = LayoutPredictor(worker, options, remaining)
                     return layout
-                if model_name == 'PaddleOCR-VL-1.6-0.9B':
+                if model_name == 'PaddleOCR-VL-1.8-0.9B':
                     return DocVLMGenAIClientPredictor(endpoint.port, remaining)
                 raise RuntimeError(tr('PIPELINE_DEPENDENCY_MISSING：不从外部下载或初始化其它模型。'))
 

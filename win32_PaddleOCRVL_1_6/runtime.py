@@ -81,7 +81,7 @@ class RuntimeService:
 
     def get_execution_info(self):
         with self._lock:
-            info = {"device": tr('设备未确认'), "model": "PaddleOCR-VL 1.6", "engine": "llama.cpp"}
+            info = {"device": tr('设备未确认'), "model": "PaddleOCR-VL 1.8", "engine": "llama.cpp"}
             if not self._isOwnedRunning() or not self._logPath:
                 return info
             if self._effective:

@@ -1,3 +1,21 @@
+# PaddleOCR-VL 插件 3.2.2 · Windows x64
+
+适用于 Umi-OCR 3.2.1。图片文字识别和区域识别升级至 PaddleOCR-VL 1.8，文档版面升级至 PP-DocLayoutV4，可输出四点框及阅读顺序。「V4 页面形变矫正」默认关闭，启用后根据版面几何调整区域裁切。跨页表格、标题层级和段落处理使用内置模型，可离线运行。
+
+## 从 3.2.1 升级
+
+1. 保存当前工作，从首页更新 PaddleOCR-VL，或在同一文件夹放好程序包、配套 GPU 包及 `release.json`，选择「离线安装」。
+2. 重启后进入「全局设置 → 插件管理 → PaddleOCR-VL 1.8」，分别下载或选择 `PaddleOCR-VL-1.8-GGUF.gguf` 和 `PaddleOCR-VL-1.8-GGUF-mmproj.gguf`。旧投影与新版字节数相同，插件会核验 SHA-256。
+3. 文档解析还需下载或选择 PP-DocLayoutV4 的模型根目录，其中应含 `document_layout/inference.onnx`。方向识别、去扭曲及跨页增强已内置。升级保留旧模型、设置和解锁文件。
+
+程序安装和更新共用一个包。完整 llama.cpp、CUDA 与 cuBLAS 随同一版本的 GPU 附件提供，更新器优先复用校验通过的本地运行库。
+
+实测硬件为 NVIDIA GeForce RTX 4060 Laptop GPU（8 GB，驱动 621.40）。沿用 3.2.1 的 llama.cpp GPU 包，实测图片文字和坐标、多页表格及复杂版面。倾斜页面另在 CPU 上验证，输出保留两级标题并合并跨页表格。版面分类受内容影响，示意图可被识别为图表。
+
+Windows x64 继续使用本体的 Python 3.15.2。PaddleX 3.8.0 的完整 OCR 依赖在该环境无法安装，插件集成其文档处理代码和官方模型。
+
+---
+
 # 3.2.1
 
 PP-OCR 和 PaddleVL 分别使用 ppocr-v3.2.1 和 paddlevl-v3.2.1，兼容本体 Host API 2.11、Python 3.15。PP-OCR 完整包、PaddleVL 程序包与配套 GPU 运行库、许可和清单统一放在本体仓库的 `release/v3.2.1/ppocr/` 和 `release/v3.2.1/paddlevl/`。GitHub 分发仍使用插件仓库的对应标签。详细安装和迁移步骤见 [README](README.md)。

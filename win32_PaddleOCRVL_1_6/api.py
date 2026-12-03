@@ -1,4 +1,4 @@
-"""PaddleOCR-VL 1.6 的完整文档解析 capability。"""
+"""PaddleOCR-VL 1.8 的完整文档解析 capability。"""
 
 from __future__ import annotations
 
@@ -314,7 +314,7 @@ class Api:
                             "deadlineMonotonic": deadline,
                             "assetOutputRoot": str(asset_root) if asset_root is not None else None,
                             "options": {
-                                "docOrientation": self._argd.get("docOrientation", True), "undistort": self._argd.get("undistort", True), "maxOutputTokens": self._runtime.outputLimit(budget["maxOutputTokens"]),
+                                "layoutDeform": self._argd.get("layoutDeform", False), "docOrientation": self._argd.get("docOrientation", True), "undistort": self._argd.get("undistort", True), "maxOutputTokens": self._runtime.outputLimit(budget["maxOutputTokens"]),
                                 "pageRange": (msn or {}).get("pageRange"),
                                 "mergeTables": bool(self._argd.get("mergeTables", True)),
                                 "relevelTitles": bool(self._argd.get("relevelTitles", True)),

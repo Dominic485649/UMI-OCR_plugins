@@ -13,8 +13,8 @@ import time
 
 
 PLUGIN = 'win32_PaddleOCRVL_1_6'
-GGUF = {'main': 'f3ae46ec885050acf4b3d31944431e1fd90d50664fb09126af4a3c050ba14ee8',
-        'mmproj': '204d757d7610d9b3faab10d506d69e5b244e32bf765e2bab2d0167e65e0a058a'}
+GGUF = {'main': '01583c92c074f87c87b6b79f40097848fdc79c752eb312dd77dfed4af61414ac',
+        'mmproj': '7562bdda11508e21e988791409a01b2e65a7e7dd97d8ecd5baec475ec76ab567'}
 
 
 def sha(path):
@@ -226,6 +226,8 @@ def run(args):
         result = document.parseDoc({'path': str(sample), 'assetOutputRoot': str(args.output / 'table-assets'), 'taskTimeoutSeconds': 180})
         write_json(args.output / 'table-document.json', result)
         case['twoPageGpu'] = documentary_summary(result, [1, 2], required={'table'})
+        case['twoPageGpu']['documentPostprocess'] = result.get('metadata', {}).get('documentPostprocess', False)
+        case['twoPageGpu']['passed'] &= case['twoPageGpu']['documentPostprocess'] is True
         tables = [b for b in (result.get('data') or {}).get('blocks', []) if b.get('category') == 'table'] if result.get('code') == 100 else []
         case['crossPageMergeObserved'] = {'passed': any(b.get('page') == 2 and not b.get('content') for b in tables)
                                           and any(b.get('page') == 1 and 'Zone 8' in b.get('content', '') for b in tables)}

@@ -1,18 +1,18 @@
 {
-  "source": "PaddlePaddle/PaddleX v3.7.2 inference",
+  "source": "PaddlePaddle/PaddleX v3.8.0 inference",
   "changes": "Removed framework bindings and unrelated exporters. Added local page adapter and NumPy heading clustering. Spotting uses shared zimg Spline36.",
   "files": {
     "pipeline": {
       "path": "pipelines/paddleocr_vl/pipeline.py",
-      "sha256": "32966d14aad6ac1bc043737c96352a4f0b4efcbead96f9354254dd4b9d1c6675"
+      "sha256": "c31257f68b21cbce56001fde6831634a28f9cdedde15a004558abcbb29dd74ab"
     },
     "result": {
       "path": "pipelines/paddleocr_vl/result.py",
-      "sha256": "1a7f4070a7a978cdbd26eda900b61745bed3eb3ca3eca56d66eb553e8babe77b"
+      "sha256": "f60bd8feb7303f0b104f904477c3b25c3a41f93a59f188dd79fc0e9f8b3fe433"
     },
     "uilts": {
-      "path": "pipelines/paddleocr_vl/uilts.py",
-      "sha256": "63bf7d0ccf03225dd6be582e2b25628283e2eed0ad0b1c7864e086e3b95f923a"
+      "path": "pipelines/paddleocr_vl/utils.py",
+      "sha256": "6ed38af3d27321318a39e3edef8aeea617c1f93efcdd3f029903f9d6d75740f9"
     },
     "utils": {
       "path": "pipelines/layout_parsing/utils.py",
@@ -28,7 +28,7 @@
     },
     "merge_table": {
       "path": "pipelines/layout_parsing/merge_table.py",
-      "sha256": "95a9fe523b4e226c8a2a7af70d770993b7ccb772afb6fc10dbe079f6083a19e0"
+      "sha256": "b21229f3b9c39e76b7ba00ec2c6b86152076bb4a6c7c14ffcb60357bca7b1386"
     },
     "markdown_format_funcs": {
       "path": "common/result/converter/markdown_format_funcs.py",
@@ -40,7 +40,7 @@
     },
     "layout": {
       "path": "models/layout_analysis/processors.py",
-      "sha256": "b9e0d53738cd9147b2b665a96b4cd38bef8668f75e9c85ba4b8826cd41f02ca2"
+      "sha256": "c86148b0f4d542fbac10fe55b569de03d32df3452dd895f1b1f437ace653a3ec"
     },
     "objects": {
       "path": "models/object_detection/processors.py",
@@ -48,11 +48,29 @@
     },
     "crop": {
       "path": "pipelines/components/common/crop_image_regions.py",
-      "sha256": "46610b50f06b2d5e0969a9c0f3f71bbbddcc53e4e43eaa1d49811ef94cf0d0a5"
+      "sha256": "050dc0489a15a427db408d5f9a3f5b09de97482f5a29353198ba5e82c772c75e"
     },
     "points": {
       "path": "pipelines/components/common/convert_points_and_boxes.py",
       "sha256": "93895767c54a5d9447f7cb976a68bfa3145ced432fc7437c04da2eef0734f7a5"
+    },
+    "page_rectify": {
+      "path": "pipelines/components/common/page_rectify.py",
+      "sha256": "b98a5dd0bd7c8967d672129d8c06cb99e13717ed93753966e48c666f7a411910"
+    },
+    "formula_split": {
+      "path": "models/layout_analysis/formula_split.py",
+      "sha256": "c416352de5fe7ea7f41192020fb6d90eaa5d2ce088156d552de3ae4cfb630f53"
+    },
+    "reading_order": {
+      "path": "models/layout_analysis/utils.py",
+      "sha256": "6056e8cb2f129042dc6ed5d1e587f701493935bd459eca4c98ce12f2f95a4943"
     }
+  },
+  "wheelSha256": "5320c0fa6a60eb70a2e50478ebc173162e9fa8158777858a6d6a2d79ed03e350",
+  "docPostprocess": {
+    "path": "pipelines/paddleocr_vl/doc_postprocess",
+    "bundle": "https://paddle-model-ecology.bj.bcebos.com/paddlex/PaddleX3.0/doc_postprocess/PaddleOCR-VL-1.8-doc-postprocess-models.tar.gz",
+    "sha256": "ee04367b724cae6bff928ea6cedcfd2516931132942646aaf336be004b182192"
   }
 }
