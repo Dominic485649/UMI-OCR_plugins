@@ -1,3 +1,38 @@
+# PaddleOCR-VL 插件 v3.2.3 · Windows x64
+
+本版改善扫描 PDF 的版面与内容识别，减少插图文字识别因重复输出造成的长时间等待。
+
+## 本次更新
+
+- **插图文字识别**。「文档解析 → 高级」新增「插图文字最大输出 token」，默认 4096，可独立调整，实际值还受文档输出上限限制。「识别插图中的文字」开关继续可用。
+- **识别重试与进度**。插图文字触及上限时分段重试一次，两段共用一次识别的输出预算，并抑制重复输出。重试仍失败时保留图片，提示实际页码与区域并继续解析后续页面。识别进度同时显示页码、区域和尝试次数。
+- **代码清单**。修复部分扫描页的长代码清单被截成半个表格的问题，识别后保留代码换行。
+- **行内公式**。修复正文和图注中的部分箭头显示为红色公式源码的问题。
+
+## 安装与升级
+
+在 Umi-OCR 首页「当前版本」更新 PaddleOCR-VL。上述解析修复可在 Umi-OCR 3.2.1 使用。预览位置修复需同时更新Umi-OCR 本体 3.2.2。升级时可继续使用已配置的模型及校验通过的 GPU 运行库。
+
+离线新装时，将插件程序包、配套 GPU 运行包和 `release.json` 放在同一目录，从首页「离线安装」选择该清单。
+
+| 组件 | 文件 |
+| --- | --- |
+| PaddleOCR-VL 插件程序 | `Umi-OCR-Plugin_PaddleVL_v3.2.3_Windows_x64.tar.xz` |
+| PaddleOCR-VL GPU 运行库 | `Umi-OCR-Plugin_PaddleVL_v3.2.3_Windows_x64_gpu.tar.xz` |
+
+## SHA-256 校验值
+
+```text
+260fe2049545e8ec0ee564381df61925c6a8076bfe23cbfc5544838ecd79d466  Umi-OCR-Plugin_PaddleVL_v3.2.3_Windows_x64.tar.xz
+a0ec13f3392858383b344b065d1dad97b2b3ba7256b249aed1a392c46ed03e27  Umi-OCR-Plugin_PaddleVL_v3.2.3_Windows_x64_gpu.tar.xz
+```
+
+附件摘要见发布时随包提供的 `SHA256SUMS.txt`，组件信息见 `release.json`。
+
+[配套 Umi-OCR 本体 3.2.2](https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.2)
+
+---
+
 # PaddleOCR-VL 插件 v3.2.2 · Windows x64
 
 本版配套 Umi-OCR v3.2.1，适用于 Windows x64。CUDA 推理需要兼容的 NVIDIA 显卡和驱动，已在 GeForce RTX 4060 Laptop GPU（8 GB）上验证。

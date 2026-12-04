@@ -55,6 +55,52 @@ def verify_model(root, *, digest=True):
     return root
 
 
+def _recover_code_extent(prediction, image, threshold):
+    if threshold != 0.30:
+        return threshold
+    import cv2
+    import numpy as np
+
+    boxes = prediction['boxes']
+    labels, scores, coords = boxes[:, 0], boxes[:, 1], boxes[:, 2:]
+    keep = (scores > threshold) & (labels >= 0)
+    widths, heights = (coords[:, 2:] - coords[:, :2]).T
+    areas = widths * heights
+    table_label = LABELS.index('table')
+    candidates = np.flatnonzero((labels == LABELS.index('algorithm')) & (scores > 0.27) & ~keep)
+    recovered = False
+    for index in candidates[np.argsort(-scores[candidates])]:
+        x0, y0, x1, y1 = coords[index]
+        overlap = (np.minimum(coords[:, 2:], [x1, y1]) - np.maximum(coords[:, :2], [x0, y0])).clip(0).prod(axis=1)
+        # The longer code box must extend one incomplete table without covering another block.
+        included = keep & (overlap > 0) & (overlap >= 0.5 * areas)
+        if np.count_nonzero(included) != 1:
+            continue
+        table = np.flatnonzero(included)[0]
+        if (labels[table] != table_label or overlap[table] < 0.9 * areas[table]
+                or abs(y0 - coords[table, 1]) > 0.25 * heights[table]
+                or y1 - coords[table, 3] < 0.5 * heights[table]):
+            continue
+        left, top, right, bottom = np.clip(
+            [x0, coords[table, 3], x1, y1], 0, [image.shape[1], image.shape[0]] * 2
+        ).astype(int)
+        tail = image[top:bottom, left:right]
+        if not tail.size:
+            continue
+        gray = cv2.cvtColor(tail, cv2.COLOR_BGR2GRAY)
+        _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+        rows = (ink > 0).mean(axis=1) >= 0.02
+        if np.count_nonzero(rows & ~np.r_[False, rows[:-1]]) < 3:
+            continue
+        keep[table], keep[index] = False, True
+        recovered = True
+    if recovered:
+        for key in ('boxes', 'quad', 'qi'):
+            prediction[key] = prediction[key][keep]
+        return 0.0
+    return threshold
+
+
 class LayoutPredictor:
     def __init__(self, worker, options, remaining):
         from doc_core.layout import LayoutAnalysisProcess
@@ -79,7 +125,6 @@ class LayoutPredictor:
             self._remaining()
             if not isinstance(image, np.ndarray) or image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
                 raise ValueError(tr('INVALID_MODEL_OUTPUT：版面输入必须是 BGR uint8 页面。'))
-            import cv2
             from umi_resize import resize
             h, w = image.shape[:2]
             datas = [{"ori_img_size": [w, h], "ori_img": image}]
@@ -91,8 +136,10 @@ class LayoutPredictor:
             tensors = self._worker.run(ROLE, dict(im_shape=image_shape, image=image_tensor, scale_factor=scale_factor),
                                        timeout=self._remaining())
             prediction = unpack_outputs(tensors)
+            used_threshold = self._options['threshold'] if threshold is None else threshold
+            used_threshold = _recover_code_extent(prediction, image, used_threshold)
             box_result, = self._post([prediction], datas,
-                                     threshold=self._options['threshold'] if threshold is None else threshold,
+                                      threshold=used_threshold,
                                      layout_nms=layout_nms or self._options['layout_nms'],
                                      layout_unclip_ratio=layout_unclip_ratio or self._options['layout_unclip_ratio'],
                                      layout_merge_bboxes_mode=layout_merge_bboxes_mode or self._options['layout_merge_bboxes_mode'],

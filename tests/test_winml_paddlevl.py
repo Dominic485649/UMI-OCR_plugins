@@ -16,6 +16,66 @@ from win32_PaddleOCRVL_1_6 import api, budgets, checks, page, runtime, winml_lay
 
 
 class WindowsMlLayoutContract(unittest.TestCase):
+    def test_image_ocr_budget_limits_split_retry_and_leaves_text_budget(self):
+        from win32_PaddleOCRVL_1_6 import worker
+        import numpy as np
+
+        image = np.full((120, 30, 3), 255, np.uint8)
+        code = np.full((660, 50, 3), 255, np.uint8)
+        calls = []
+
+        def predict(payloads, **options):
+            payload, = payloads
+            calls.append((payload["query"], payload["image"].shape[0], options["max_new_tokens"],
+                          options.get("repetition_penalty")))
+            if payload["query"] == "figure" and payload["image"] is image:
+                return [{"result": "truncated", "finish_reason": "length"}]
+            return [{"result": "line"}]
+
+        class Engine:
+            vl_rec_model = SimpleNamespace(predict=predict)
+
+            def _paddleocr_vl_run_vl_recognition_batches(self, *_args):
+                raise AssertionError("The region isolation wrapper is required")
+
+        engine = worker._install_document_failure_isolation(Engine())
+        image_group = {"images": [image], "queries": ["figure"], "vlm_block_ids": [(0, 6)]}
+        text_group = {"images": [image], "queries": ["body"], "vlm_block_ids": [(0, 7)]}
+        code_group = {"images": [code], "queries": ["code"], "vlm_block_ids": [(0, 8)]}
+        groups = {(1, 2, "image"): image_group, (1, 2): text_group, (1, 2, "algorithm"): code_group}
+        with patch.object(worker, "_progress") as progress:
+            engine._paddleocr_vl_run_vl_recognition_batches(groups, False, {"source_page": 162})
+        self.assertEqual(calls, [("figure", 120, 4096, None), ("figure", 60, 2048, 1.12),
+                                 ("figure", 60, 2048, 1.12), ("body", 120, 16384, None),
+                                 ("code", 330, 8192, None), ("code", 330, 8192, None)])
+        self.assertEqual(image_group["vlm_results"], [{"result": "line\nline"}])
+        self.assertEqual(progress.call_args_list[1].args[0], worker.tr(
+            '第 {page} 页区域 {region}（第 {attempt} 次识别）', page=162, region=6, attempt=2
+        ))
+        calls.clear()
+        with patch.object(worker, "_progress"):
+            engine._paddleocr_vl_run_vl_recognition_batches(
+                groups, False, {"image_max_output_tokens": 1536, "max_new_tokens": 1280}
+            )
+        self.assertEqual([call[2] for call in calls], [1280, 640, 640, 1280, 640, 640])
+
+    def test_low_confidence_code_extends_incomplete_table_only_over_text_rows(self):
+        import numpy as np
+
+        image = np.full((200, 140, 3), 255, np.uint8)
+        boxes = np.array([[21, .3635, 20, 20, 100, 65], [1, .2787, 18, 18, 120, 165]], np.float32)
+        for has_text in (False, True):
+            with self.subTest(has_text=has_text):
+                if has_text:
+                    for row in (80, 100, 120):
+                        image[row:row+3, 24:70] = 0
+                prediction = {"boxes": boxes.copy(), "quad": np.zeros((2, 8)), "qi": np.array([30, 71])}
+                threshold = layout._recover_code_extent(prediction, image, .30)
+                self.assertEqual(threshold, 0.0 if has_text else .30)
+                self.assertEqual(prediction["qi"].tolist(), [71] if has_text else [30, 71])
+                if has_text:
+                    self.assertEqual(prediction["boxes"][0, 1], boxes[1, 1])
+
     def test_320_never_falls_back_to_legacy_paddle(self):
         for profile in (None, 'paddle-gpu', 'unknown'):
             with self.subTest(profile=profile), patch.object(checks, 'loadManifest', return_value={

@@ -37,6 +37,7 @@ from urllib.request import Request, urlopen
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ID = os.path.basename(PLUGIN_DIR)
 MANIFEST_PATH = os.path.join(PLUGIN_DIR, "umi-plugin.json")
+DEFAULT_IMAGE_OUTPUT_TOKENS = 4096
 
 # GGUF 容器格式。v1 与 v2 的 KV/张量计数字段宽度与 v3 不同，
 # 当前的多模态 mmproj 一律是 v3；低于 v3 直接判定为不可用并说明原因。

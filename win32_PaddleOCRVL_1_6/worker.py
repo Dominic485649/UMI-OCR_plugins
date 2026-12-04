@@ -29,13 +29,13 @@ sys.path.insert(0, str(PLUGIN_DIR))
 if __package__:
     from .runtime_archive_bootstrap import mount_shared_worker, prepare_archives, prepare_shared
     from . import budgets, asset_paths
-    from .checks import tr, usesWinML, loadManifest
+    from .checks import DEFAULT_IMAGE_OUTPUT_TOKENS, tr, usesWinML, loadManifest
     from .cuda_runtime_check import CudaCheckError, check_cuda, load_support
 else:  # worker.py 作为独立解释器入口
     from runtime_archive_bootstrap import mount_shared_worker, prepare_archives, prepare_shared
     import budgets
     import asset_paths
-    from checks import tr, usesWinML, loadManifest
+    from checks import DEFAULT_IMAGE_OUTPUT_TOKENS, tr, usesWinML, loadManifest
     from cuda_runtime_check import CudaCheckError, check_cuda, load_support
 
 _winml_runtime = None
@@ -436,21 +436,24 @@ def _install_document_failure_isolation(engine):
         return engine
 
     def isolated(self, batch_dict_by_pixel, has_spotting, vlm_kwargs):
-        if vlm_kwargs is None:
-            vlm_kwargs = {}
-        else:
-            vlm_kwargs = dict(vlm_kwargs)
+        vlm_kwargs = dict(vlm_kwargs or {})
+        image_limit = vlm_kwargs.pop("image_max_output_tokens", DEFAULT_IMAGE_OUTPUT_TOKENS)
+        source_page = vlm_kwargs.pop("source_page", None)
         if vlm_kwargs.get("max_new_tokens") is None:
             vlm_kwargs["max_new_tokens"] = 16384
         for pixel_key, pixel_info in batch_dict_by_pixel.items():
             min_px, max_px = pixel_key[:2]
             is_table = len(pixel_key) == 3 and pixel_key[2] == "table"
+            is_image = len(pixel_key) == 3 and pixel_key[2] == "image"
+            is_long_code = len(pixel_key) == 3 and pixel_key[2] == "algorithm"
             kwargs = {
                 "use_cache": True,
                 "min_pixels": min_px,
                 "max_pixels": max_px,
                 **vlm_kwargs,
             }
+            if is_image:
+                kwargs["max_new_tokens"] = min(image_limit, kwargs["max_new_tokens"])
             results = []
             for image, query, block_id in zip(
                 pixel_info.get("images", []),
@@ -458,33 +461,46 @@ def _install_document_failure_isolation(engine):
                 pixel_info.get("vlm_block_ids", []),
             ):
                 _remaining()
-                _progress(tr('识别区域：{region}', region=str(block_id)))
-                payload = {"image": image, "query": query}
-                last_error = None
-                result = None
+                last_error = result = None
+                truncated = False
                 for attempt in range(2):
                     try:
                         _remaining()
-                        signal_start = len(_generation_signals)
-                        candidates = list(
-                            self.vl_rec_model.predict(
-                                [payload],
-                                skip_special_tokens=not (has_spotting or is_table),
-                                **kwargs,
+                        if source_page is None:
+                            _progress(tr('识别区域：{region}', region=str(block_id)))
+                        else:
+                            _progress(tr('第 {page} 页区域 {region}（第 {attempt} 次识别）',
+                                         page=source_page, region=block_id[1], attempt=attempt + 1))
+                        retry_image = is_image and truncated
+                        # Smaller code crops reduce continuation past the printed lines.
+                        split = (is_long_code or retry_image) and kwargs["max_new_tokens"] >= 512
+                        crops = _split_text_crop(image) if split else [image]
+                        # Splitting shares the same total output budget as one request.
+                        call_options = {**kwargs, "max_new_tokens": kwargs["max_new_tokens"] // len(crops)}
+                        if retry_image:
+                            call_options["repetition_penalty"] = 1.12
+                        parts = []
+                        for crop in crops:
+                            signal_start = len(_generation_signals)
+                            candidates = list(
+                                self.vl_rec_model.predict(
+                                    [{"image": crop, "query": query}],
+                                    skip_special_tokens=not (has_spotting or is_table),
+                                    **call_options,
+                                )
                             )
-                        )
-                        if len(candidates) != 1 or not isinstance(candidates[0], dict):
-                            raise ValueError(tr('VLM 返回结果不是单个对象'))
-                        candidate = candidates[0]
-                        if "result" not in candidate:
-                            raise ValueError(tr('VLM 返回对象缺少 result 字段'))
-                        if candidate.get("result") is not None and not isinstance(
-                            candidate.get("result"), str
-                        ):
-                            raise ValueError(tr('VLM result 字段不是字符串'))
-                        if _truncated(candidate, _generation_signals[signal_start:]):
-                            raise ValueError(tr('OUTPUT_TRUNCATED：区域输出被截断，请提高输出预算或缩小输入区域。'))
-                        result = candidate
+                            if len(candidates) != 1 or not isinstance(candidates[0], dict):
+                                raise ValueError(tr('VLM 返回结果不是单个对象'))
+                            candidate = candidates[0]
+                            if "result" not in candidate:
+                                raise ValueError(tr('VLM 返回对象缺少 result 字段'))
+                            if candidate["result"] is not None and not isinstance(candidate["result"], str):
+                                raise ValueError(tr('VLM result 字段不是字符串'))
+                            truncated = _truncated(candidate, _generation_signals[signal_start:])
+                            if truncated:
+                                raise ValueError(tr('OUTPUT_TRUNCATED：区域输出被截断，请提高输出预算或缩小输入区域。'))
+                            parts.append(candidate["result"])
+                        result = candidate if len(crops) == 1 else {"result": "\n".join(part for part in parts if part)}
                         break
                     except Exception as exc:  # region failures are isolated
                         last_error = exc
@@ -502,6 +518,7 @@ def _install_document_failure_isolation(engine):
                                 "maxPixels": int(max_px),
                             },
                             "prompt": str(query),
+                            "maxOutputTokens": kwargs["max_new_tokens"],
                             "retries": 1,
                             "error": str(last_error or tr('未知 VLM 错误'))[:500],
                         }
@@ -512,6 +529,20 @@ def _install_document_failure_isolation(engine):
     for target in targets:
         target._paddleocr_vl_run_vl_recognition_batches = types.MethodType(isolated, target)
     return engine
+
+
+def _split_text_crop(image):
+    import numpy as np
+
+    third = image.shape[0] // 3
+    if third < 32:
+        return [image]
+    # Choose the least occupied row near the middle to avoid cutting a line of text.
+    dark = (image[third:-third].min(axis=2) < 160).sum(axis=1)
+    blankest = np.flatnonzero(dark == dark.min())
+    middle = image.shape[0] // 2 - third
+    cut = third + int(blankest[np.argmin(np.abs(blankest - middle))])
+    return [image[:cut], image[cut:]]
 
 
 def _create_spotting_engine(config):
@@ -1026,6 +1057,8 @@ def _document_page(source, options, original_page):
         use_seal_recognition=options.get("recognizeSeals", True),
         use_ocr_for_image_block=options.get("ocrImageBlocks", True), layout_shape_mode="poly",
         temperature=0, max_new_tokens=int(options.get("maxOutputTokens", 16384)), use_queues=False,
+        vlm_extra_args={"image_max_output_tokens": options.get("imageMaxOutputTokens", DEFAULT_IMAGE_OUTPUT_TOKENS),
+                        "source_page": original_page},
     ))
     if len(pages) != 1:
         raise ValueError(tr('INVALID_MODEL_OUTPUT：单页文档推理未返回单页结果，不能当作无字。'))

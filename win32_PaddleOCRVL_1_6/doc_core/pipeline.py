@@ -449,6 +449,10 @@ class _PaddleOCRVLPipeline(BasePipeline):
                     # 表格单独成批：需保留 OTSL 结构特殊 token（<fcel>/<nl> 等），
                     # 故打上 "table" 标记，供批量推理阶段将 skip_special_tokens 置为 False。
                     pixel_key = (blk_min_pixels, blk_max_pixels, "table")
+                elif block_label in IMAGE_LABELS:
+                    pixel_key = (blk_min_pixels, blk_max_pixels, "image")
+                elif block_label == "algorithm" and block_img.shape[0] >= 512:
+                    pixel_key = (blk_min_pixels, blk_max_pixels, "algorithm")
                 page_vlm_entries.append(
                     (
                         page_idx,
@@ -622,7 +626,7 @@ class _PaddleOCRVLPipeline(BasePipeline):
 
         def _run_pixel_group(pixel_key):
             # 表格批的 pixel_key 是三元组 (min, max, "table")，需保留特殊 token
-            is_table = len(pixel_key) == 3
+            is_table = len(pixel_key) == 3 and pixel_key[2] == "table"
             min_px, max_px = pixel_key[0], pixel_key[1]
             kwargs = {
                 "use_cache": True,
@@ -704,12 +708,9 @@ class _PaddleOCRVLPipeline(BasePipeline):
                     if ("\\(" in result_str and "\\)" in result_str) or (
                         "\\[" in result_str and "\\]" in result_str
                     ):
-                        result_str = result_str.replace("$", "")
-
+                        result_str = re.sub(r"\\\((.*?)\\\)", lambda match: "$" + match[1].strip() + "$", result_str)
                         result_str = (
-                            result_str.replace("\\(", " $ ")
-                            .replace("\\)", " $")
-                            .replace("\\[\\[", "\\[")
+                            result_str.replace("\\[\\[", "\\[")
                             .replace("\\]\\]", "\\]")
                             .replace("\\[", " $$ ")
                             .replace("\\]", " $$ ")

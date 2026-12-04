@@ -319,6 +319,9 @@ class Api:
                                 "recognizeCharts": self._argd.get("recognizeCharts", True),
                                 "recognizeSeals": self._argd.get("recognizeSeals", True),
                                 "ocrImageBlocks": self._argd.get("ocrImageBlocks", True),
+                                "imageMaxOutputTokens": checks.timeoutSeconds(
+                                    self._argd, "imageMaxOutputTokens", checks.DEFAULT_IMAGE_OUTPUT_TOKENS, 256, 65536
+                                ),
                                 "mergeTables": bool(self._argd.get("mergeTables", True)),
                                 "relevelTitles": bool(self._argd.get("relevelTitles", True)),
                                 "concatenatePages": bool(self._argd.get("concatenatePages", True)),
@@ -438,6 +441,7 @@ class Api:
 
     def _validateDocumentConfig(self, argd):
         checks.resourceBudget(argd, default_output=16384)
+        checks.timeoutSeconds(argd, "imageMaxOutputTokens", checks.DEFAULT_IMAGE_OUTPUT_TOKENS, 256, 65536)
         try:
             budgets.page_bounds(argd.get("pageRange"))
         except budgets.BudgetError as exc:

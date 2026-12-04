@@ -56,6 +56,6 @@ def process(pre, saved, v, labels, doc=None):
 
     for page in final:
         for b in page["parsing_res_list"]:
-            if b["block_label"] in text_features.TEXT:
+            if b["block_label"] in text_features.TEXT and b["block_label"] != "algorithm":
                 b["block_content"] = line_breaks.render(b["block_content"])
     return final, logs, gate_events, identity_events

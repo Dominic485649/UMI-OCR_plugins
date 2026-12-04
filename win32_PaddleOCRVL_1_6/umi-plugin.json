@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "win32_PaddleOCRVL_1_6",
   "name": "PaddleOCR-VL 1.8",
-  "version": "3.2.2",
+  "version": "3.2.3",
   "host_api": ">=2.11,<3.0",
   "platform": [
     "win32"
@@ -269,6 +269,15 @@
             "max": 65536,
             "isInt": true,
             "toolTip": "此文档任务的输出上限不得超过服务端最大输出 token；还须为单槽上下文中的视觉输入和提示词预留空间。"
+          },
+          "imageMaxOutputTokens": {
+            "title": "插图文字最大输出 token",
+            "default": 4096,
+            "min": 256,
+            "max": 65536,
+            "isInt": true,
+            "advanced": true,
+            "toolTip": "每次识别一张插图中的文字时的输出上限，实际值还受文档最大输出 token 限制。"
           },
           "mergeTables": {
             "title": "合并跨页表格",

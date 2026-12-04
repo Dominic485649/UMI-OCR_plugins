@@ -5,13 +5,16 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 CHANGED = {"document.pageRange": "4:7", "document.maxOutputTokens": 768,
+           "document.imageMaxOutputTokens": 2048,
            "document.layoutDeform": False, "document.recognizeCharts": False,
            "output.destination": "choose", "output.files.layered": True,
            "output.files.md": False, "output.files.json": False, "output.ignoreBlank": False}
 DEFAULT = {"document.pageRange": "1:max", "document.maxOutputTokens": 16384,
+           "document.imageMaxOutputTokens": 4096,
            "document.layoutDeform": True, "document.recognizeCharts": True,
            "output.destination": "sourceFolder", "output.files.layered": False,
            "output.files.md": True, "output.files.json": True, "output.ignoreBlank": True}
@@ -43,6 +46,7 @@ def run_process(folder, mode):
         config.sync()
     phase = 0
     errors = []
+    ready_by = time.monotonic() + 12
     def tick():
         nonlocal phase
         app = QApplication.instance()
@@ -56,6 +60,10 @@ def run_process(folder, mode):
             return value
         try:
             observed = json.loads(js("return JSON.stringify(c.getValueDict());"))
+            if "document.maxOutputTokens" not in observed and time.monotonic() < ready_by:
+                QTimer.singleShot(200, tick)
+                return
+            assert js("return c.originDict['document.imageMaxOutputTokens'].advanced;")
             expected = DEFAULT if phase == 0 else CHANGED
             assert {k:observed.get(k) for k in expected} == expected, observed
             if mode == "edit" and phase == 0:

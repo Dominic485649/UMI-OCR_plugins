@@ -364,7 +364,7 @@ def build_handle_funcs_dict(
             format_func=lambda l: f"## {l}",
             splitter="\n",
         ),
-        "algorithm": lambda block: block.content.strip("\n"),
+        "algorithm": lambda block: block.content.strip("\n").replace("\n", "  \n"),
         "seal": seal_func,
         "spotting": format_text_plain,
         "number": format_text_plain,

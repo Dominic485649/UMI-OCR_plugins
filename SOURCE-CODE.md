@@ -1,4 +1,6 @@
-# PaddleOCR-VL 插件 3.2.2
+# PaddleOCR-VL 插件 3.2.3
+
+本次更新本地文档流程中的区域识别预算、重试、长代码清单和 Markdown 转换。上游 PaddleX 源码、模型来源和授权记录沿用 3.2.2，GPU 附件与 3.2.2 的运行库使用相同字节。
 
 插件保留 Python 3.15 和 Host API 2.11。文档流程取自 PaddleX 3.8.0，来源、上游文件摘要与离线模型包摘要见 `win32_PaddleOCRVL_1_6/doc_core/UPSTREAM.json`。文档后处理在插件内执行，三份用户模型通过插件清单中的固定官方修订获取。
 

@@ -233,6 +233,11 @@ TabPage {
         if(parsing) return qsTr("解析中，已完成页可查看；整篇结果尚未最终合并。")
         if(structuredResult.partial) {
             const details = Sequence.warnings(structuredResult.warnings).join("\n")
+            const metadata = structuredResult.metadata || {}
+            const missing = (metadata.partialBlocks || []).length
+            if(missing && !(metadata.failedPages || []).length && !structuredResult.errorType)
+                return qsTr("已解析 %1 页，%2 个区域待补。").arg(metadata.pageCount).arg(missing)
+                    + (details ? "\n" + details : "")
             return qsTr("任务未完整结束，已保留完成页的结果。") + (details ? "\n" + details : "")
         }
         return qsTr("此页没有解析结果。")
@@ -905,6 +910,7 @@ TabPage {
         TabPanel {
             id: resultTabs
             objectName: "structuredResultTabs"
+            Component.onCompleted: if("animatePages" in resultTabs) resultTabs.animatePages = false
             anchors.top: resultState.bottom
             anchors.left: parent.left
             anchors.right: parent.right

@@ -222,6 +222,8 @@ class VLTests(unittest.TestCase):
         self.assertEqual(ocr["config"]["local_options"]["maxOutputTokens"]["default"], 32768)
         options = document["config"]["local_options"]
         self.assertEqual(options["maxOutputTokens"]["default"], 16384)
+        self.assertEqual(options["imageMaxOutputTokens"]["default"], 4096)
+        self.assertTrue(options["imageMaxOutputTokens"]["advanced"])
         self.assertEqual(options["pageRange"]["default"], "1:max")
         for key in ("layoutDeform", "recognizeCharts", "recognizeSeals", "ocrImageBlocks"):
             self.assertIs(options[key]["default"], True)
