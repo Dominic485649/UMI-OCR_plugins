@@ -1,59 +1,56 @@
-# Umi-OCR 插件 3.2.1 · Windows x64
+<h1 align="center">
+  <img src="docs/images/icon-256.png" width="74" alt=""><br>
+  Umi-OCR 插件
+</h1>
 
-本仓库维护 PP-OCRv6 Windows ML 和 PaddleOCR-VL 1.6。两个插件都需要 [Umi-OCR 本体](https://github.com/Dominic485649/UMI-OCR)，可以单独安装，也可以同时使用。
+<p align="center"><strong>日常提字用 PP-OCR，文档版面、表格与插图交给 PaddleOCR-VL。</strong></p>
 
-## 从首页安装插件
+<p align="center">
+  <a href="https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/ppocr-v3.2.1"><img alt="PP-OCR 3.2.1" src="https://img.shields.io/badge/PP--OCR-3.2.1-087F73?style=flat-square"></a>
+  <a href="https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/paddlevl-v3.2.4"><img alt="PaddleOCR-VL 3.2.4" src="https://img.shields.io/badge/PaddleOCR--VL-3.2.4-25638B?style=flat-square"></a>
+  <a href="https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.3"><img alt="Umi-OCR 3.2.3" src="https://img.shields.io/badge/Umi--OCR-3.2.3-465967?style=flat-square"></a>
+</p>
 
-1. 打开[本体 3.2.1 正式版](https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.1)，在 **Assets** 中下载 `Umi-OCR_v3.2.1_Windows_x64.tar.xz`。完整解压到可写的空文件夹，运行 `Umi-OCR.exe`。
-2. 在最左侧的 **新标签页 → 当前版本**，点所需插件右侧的 **下载安装**。在“组件更新”中确认勾选项。安装完成会重启软件，请先导出未保存的结果。
-3. 重启后，该行会显示已安装的版本号。可按同样步骤安装另一个插件。使用时在 OCR 功能页选择 **识别模型**。
+<p align="center">
+  <a href="https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.3"><strong>下载本体</strong></a>　·　<a href="https://github.com/Dominic485649/UMI-OCR/blob/main/docs/INSTALL.md">离线安装</a>　·　<a href="https://github.com/Dominic485649/UMI-OCR/blob/main/docs/MODEL_DOWNLOADS_VL18.md">模型下载</a>　·　<a href="RELEASE_NOTES.md">更新记录</a>
+</p>
 
-| 插件 | 装好后还需要什么 |
-| --- | --- |
-| [PP-OCR](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/ppocr-v3.2.1) | 完整包已含识别、方向和去扭曲模型，可直接识别。 |
-| [PaddleOCR-VL](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/paddlevl-v3.2.1) | 方向和去扭曲模型已内置。首次在线安装会按需下载 GPU 运行库。还需配置下文的 VL 模型。 |
+![Umi-OCR 工作台。右侧列出本体、两个插件的独立版本以及 VL 运行库](docs/images/workbench.png)
 
-各组件独立更新。点 **检查更新** 可手动检查。已安装组件有兼容新版时，版本号旁显示红点，按钮变为 **点击更新**。自动检查只在启动时进行，两次间隔超过 6 小时。安装前仍需确认。
+## 选哪个插件
 
-## 离线安装插件
+| [PP-OCRv6 Windows ML](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/ppocr-v3.2.1) | [PaddleOCR-VL 1.8](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/paddlevl-v3.2.4) |
+| :--- | :--- |
+| ![PP-OCR 在截图OCR页定位文字](docs/images/ocr.png) | ![VL 解析出标题、插图与表格](docs/images/preview.png) |
+| **文字识别**　截图、批量图片、普通文档 OCR。完整包包含检测、识别、方向与去扭曲模型。 | **文字识别与文档解析**　检测版面和阅读顺序，处理表格、图表和插图，导出 Markdown、JSON 或可搜索 PDF。 |
+| CPU 或 DirectML GPU。没有兼容显卡时可以手动选 CPU。[调整推理设备](https://github.com/Dominic485649/UMI-OCR/blob/main/docs/SETTINGS_PP_OCRV6.md) | 需要兼容的 NVIDIA 显卡、驱动与 GPU 运行库。版面检测可单独选 CPU 或 DirectML。[查看 PDF 实例](https://github.com/Dominic485649/UMI-OCR/blob/main/docs/PDF_EXPORT.md) |
 
-从上表中对应的正式版页面下载附件。每个插件用单独的文件夹，保留文件原名，避免两个 `release.json` 相互覆盖。
+## 三步装好
 
-| 文件夹 | 放在一起的文件 |
-| --- | --- |
-| PP-OCR | `release.json`、`Umi-OCR-Plugin_PPOCR_v3.2.1_Windows_x64.tar.xz` |
-| PaddleOCR-VL | `release.json`、`Umi-OCR-Plugin_PaddleVL_v3.2.1_Windows_x64.tar.xz`、`Umi-OCR-Plugin_PaddleVL_v3.2.1_Windows_x64_gpu.tar.xz` |
+1. **打开本体**　将 [Umi-OCR 3.2.3 Windows x64](https://github.com/Dominic485649/UMI-OCR/releases/tag/v3.2.3) 完整解压到可写目录，运行 `Umi-OCR.exe`。
+2. **添加插件**　在「新标签页 → 当前版本」点击所需插件的「下载安装」，确认并重启。两个插件可同时安装。VL 会按需下载 GPU 运行库。
+3. **检查模型**　PP-OCR 可以直接粘贴图片测试。VL 请到「全局设置 → 插件管理」配置 1.8 主 GGUF 和配套视觉投影。解析文档还要配置 PP-DocLayoutV4，使用图形界面时请[启用文档解析页](https://github.com/Dominic485649/UMI-OCR/blob/main/docs/UI_UNLOCK.md)。
 
-按各自的 `SHA256SUMS.txt` 核对文件。保持插件包压缩状态，在 **当前版本 → 离线安装** 中选一个插件的 **`release.json`**，确认安装。重启后可继续安装另一个插件。
+[图解安装和迁移](https://github.com/Dominic485649/UMI-OCR/blob/main/docs/INSTALL.md) · [VL 1.8 模型文件与目录](https://github.com/Dominic485649/UMI-OCR/blob/main/docs/MODEL_DOWNLOADS_VL18.md) · [旧版 VL 1.6](https://github.com/Dominic485649/UMI-OCR/blob/main/docs/MODEL_DOWNLOADS.md) · [结构化 HTTP API](https://github.com/Dominic485649/UMI-OCR/blob/main/docs/http/api_document.md)
 
-## 下载或导入 VL 运行库
+<details>
+<summary><strong>离线电脑要带哪些文件？</strong></summary>
 
-安装 VL 后，首页 **当前版本 → VL 运行库** 提供以下操作。运行库包含 llama.cpp、CUDA 和 cuBLAS。VL 推理需要兼容的 NVIDIA 显卡和驱动。
+按发布标签分别建目录，核对各自的 `SHA256SUMS.txt`，保留文件原名和压缩格式。在本体「当前版本 → 离线安装」中选择对应的 `release.json`。
 
-- **在线** — 缺少运行库时点 **下载**。已有运行库时点 **校验修复**。升级或修复会优先复用本地文件，只有缺失、损坏或不兼容时才下载。
-- **离线** — 点 **导入**，直接选择与已装 VL 同一 Release 的 **`_gpu.tar.xz`** 文件，无需解压。确认后按提示重启。
+- [PP-OCR 3.2.1](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/ppocr-v3.2.1)　`release.json` 与 `Umi-OCR-Plugin_PPOCR_v3.2.1_Windows_x64.tar.xz`。安装与更新共用完整包。
+- [PaddleOCR-VL 3.2.4](https://github.com/Dominic485649/UMI-OCR_plugins/releases/tag/paddlevl-v3.2.4)　`release.json`、`Umi-OCR-Plugin_PaddleVL_v3.2.4_Windows_x64.tar.xz` 与同版 `Umi-OCR-Plugin_PaddleVL_v3.2.4_Windows_x64_gpu.tar.xz`。主模型、投影和版面模型另行准备。
 
-## 下载或导入 VL 模型
+已安装 VL 时，可以在首页的「VL 运行库 → 导入」直接选择同版 `_gpu.tar.xz`。程序会复用通过校验的文件。
 
-从首页点 **插件管理**，或打开 **全局设置 → 插件管理 → PaddleOCR-VL 1.6**。图片文字识别需要前两项，完整文档解析还需要第三项。
+</details>
 
-| 设置项 | 离线时选择什么 |
-| --- | --- |
-| 主 GGUF | [PaddleOCR-VL-1.6-GGUF.gguf](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF/tree/511b09642bb324401f15f97cc23bc67e8f0a291d) |
-| 视觉投影 GGUF | 同一仓库中配套的 `PaddleOCR-VL-1.6-GGUF-mmproj.gguf` |
-| 版面检测模型目录 | 含 `document_layout/inference.onnx` 的文件夹。权重取自 [PP-DocLayoutV3 ONNX](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx/tree/46bbdf188bb0a772c08aed74882ce7e51a8f1ea6)。 |
+## 对应源码
 
-- **在线** — 逐项点 **下载**，核对大小和保存位置后确认。软件从 PaddlePaddle 官方模型仓库下载到当前插件的 `model/`，校验成功后自动填入路径。
-- **离线** — 点各行的文件夹按钮，分别选择两个 GGUF 文件。将版面模型放在 `PP-DocLayoutV3-ONNX/document_layout/inference.onnx`，第三项选 **`PP-DocLayoutV3-ONNX`**。外部模型保留在原处，请保持路径可用。
+Windows x64 插件使用 Host API `>=2.11,<3.0` 和 CPython 3.15。复现某一正式版本时，分别检出 [ppocr-v3.2.1](https://github.com/Dominic485649/UMI-OCR_plugins/tree/ppocr-v3.2.1) 和 [paddlevl-v3.2.4](https://github.com/Dominic485649/UMI-OCR_plugins/tree/paddlevl-v3.2.4)。`main` 合入了较新的共享模块。为兼容原有配置，VL 1.8 沿用 `win32_PaddleOCRVL_1_6` 目录及插件 ID。
 
-两个 GGUF 合计约 1.69 GiB，版面模型约 124.5 MiB。模型不会随软件启动自动下载。若提示“文档解析界面未解锁”，可按弹窗中的 **查看配置解锁方法** 操作。
+[开发接口](https://github.com/Dominic485649/UMI-OCR/blob/main/docs/PLUGIN_API.md) · [构建指南](https://github.com/Dominic485649/UMI-OCR/blob/main/docs/BUILD_WINDOWS_WINML.md) · [源码说明](SOURCE-CODE.md) · [llama.cpp 构建输入](EXTERNAL_LLAMA_INPUT.md) · [第三方声明](NOTICE.md)
 
-## 获取对应源码
+由 [Dominic485649](https://github.com/Dominic485649) 维护。感谢 [hiroi-sora/Umi-OCR_plugins](https://github.com/hiroi-sora/Umi-OCR_plugins) 及上游贡献者。[问题反馈](https://github.com/Dominic485649/UMI-OCR_plugins/issues) · [QQ 群「AWJ | Umi-OCR」](https://qm.qq.com/q/5XHoXCOU26)
 
-各插件独立发布，版本号可以不同。复现本次发布时，分别使用 [ppocr-v3.2.1](https://github.com/Dominic485649/UMI-OCR_plugins/tree/ppocr-v3.2.1) 和 [paddlevl-v3.2.1](https://github.com/Dominic485649/UMI-OCR_plugins/tree/paddlevl-v3.2.1)。两个标签的共享 Windows ML 模块略有不同，主分支采用 VL 标签中的版本。
-
-[模型获取说明](https://github.com/Dominic485649/UMI-OCR/blob/main/docs/MODEL_DOWNLOADS.md) · [源码说明](SOURCE-CODE.md) · [llama.cpp 构建输入](EXTERNAL_LLAMA_INPUT.md) · [第三方声明](NOTICE.md)
-
-## 许可
-
-插件适配器采用 AGPL-3.0-or-later，保留 [LICENSE](LICENSE)、[COPYING](COPYING) 与第三方声明。收费交付或支持不限制接收者复制、修改及再分发覆盖内容的权利。运行库、NVIDIA 和模型各受其条款约束，不主张新增模型或商标授权。
+插件适配器采用 [AGPL-3.0-or-later](COPYING)，保留 [LICENSE](LICENSE)。运行库、NVIDIA 组件和模型按各自条款使用。收费交付或支持不限制接收者复制、修改和再分发许可覆盖内容的权利。
