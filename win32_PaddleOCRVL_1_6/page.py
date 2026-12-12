@@ -7,6 +7,7 @@ OCR use the plugin-level RuntimeService configured from global settings.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import hashlib
 import json
@@ -23,6 +24,7 @@ from .runtime import tempRoot
 class StructuredDocumentPage:
     # Page controllers are recreated on tab close. Task options live for this host process.
     _session_options = {}
+    _exports = ThreadPoolExecutor(max_workers=1, thread_name_prefix="document-export")
 
     def sessionOptions(self):
         return self._session_options.copy()
@@ -37,6 +39,8 @@ class StructuredDocumentPage:
         self._missionId = ""
         self._callbackGeneration = 0
         self._projects = {}
+        self._completed = {}
+        self._exporting = False
 
     # ========================= 【qml → python】 =========================
 
@@ -139,9 +143,37 @@ class StructuredDocumentPage:
         mission.stopMissionList(self._missionId)
         return checks.ok(tr('已请求取消当前文档解析任务；共享模型服务会继续遵循全局生命周期策略。'))
 
-    def exportResult(self, result, outputDir, formatName="all"):
+    def startExport(self, path, outputDir, options, partial=None):
+        # Complete results have already crossed the Qt bridge once. Keep the worker's
+        # original snapshot instead of converting a multi-MB QML object back to Python.
+        if self._exporting:
+            return False
+        result = partial or self._completed.get(os.path.normcase(path))
+        projects = tuple(self._projects.values())
+        self._exporting = True
+
+        def run():
+            try:
+                reply = self.exportResult(result, outputDir, options, projects)
+            except Exception as exc:
+                reply = checks.fail(tr('导出失败：{error}。请确认目录可写、磁盘空间充足，且结果没有被其它程序占用。', error=exc))
+            connector = self.connector
+            if connector:
+                connector.callFunc(self._exportFinished, path, reply)
+
+        self._exports.submit(run)
+        return True
+
+    def _exportFinished(self, path, reply):
+        self._exporting = False
+        if self.connector:
+            self.connector.callQml(self.ctrlKey, "onExportFinished", path, reply)
+
+    def exportResult(self, result, outputDir, formatName="all", projects=None):
         """Export any selected formats from the same cached DocumentResultV1."""
-        from .document_export import write_csv, write_pdf
+        from .document_export import export_pdfs, is_picture
+        if projects is None:
+            projects = tuple(self._projects.values())
         if not isinstance(result, dict) or result.get("code") not in (100, 101):
             return checks.fail(tr('没有可导出的成功文档解析结果。请先完成一次解析。'))
         metadata = result.get("metadata") or {}
@@ -150,7 +182,7 @@ class StructuredDocumentPage:
         raw = str(outputDir or "").strip()
         destination = Path(raw).expanduser().absolute() if raw else source.parent / source.stem
         if not raw and (not source.is_absolute() or not source.is_file() or
-                        any(source.parent == project.path for project in self._projects.values())):
+                        any(source.parent == project.path for project in projects)):
             return checks.fail(tr('请先选择导出目录。'), chooseDirectory=True)
         if isinstance(formatName, dict):
             options = formatName
@@ -158,7 +190,7 @@ class StructuredDocumentPage:
             legacy = str(formatName or "all").lower()
             options = {"formats": ["md", "json"] if legacy == "all" else [legacy]}
         formats = options.get("formats")
-        suffixes = {"txt": ".md.txt", "md": ".md", "json": ".json", "csv": ".csv",
+        suffixes = {"txt": ".md.txt", "md": ".md", "json": ".json",
                     "jsonl": ".jsonl", "layered": ".layered.pdf", "text": ".text.pdf"}
         if not isinstance(formats, list) or not formats or any(not isinstance(f, str) or f not in suffixes for f in formats):
             return checks.fail(tr("请至少勾选一种支持的导出格式。"))
@@ -166,7 +198,7 @@ class StructuredDocumentPage:
         pages = data.get("pages") or []
         if options.get("ignoreBlank"):
             pages = [page for page in pages if page.get("text", "").strip() or page.get("markdown", "").strip()
-                     or page.get("resources") or any(block.get("content") or block.get("category") in ("figure", "table", "seal")
+                     or page.get("resources") or any(block.get("content") or is_picture(block) or block.get("category") == "table"
                                                     for block in page.get("sourceBlocks", page.get("blocks")) or [])]
         if not pages:
             return checks.fail(tr("所选范围没有可导出的页面。"))
@@ -182,7 +214,7 @@ class StructuredDocumentPage:
                 refs = {}
                 if set(formats) & {"txt", "md", "json", "jsonl"}:
                     assets, markdown, refs = self._copyAssets(data.get("assets") or [], destination, stem, markdown, created)
-                pending = {}
+                pending, pdfs = {}, {}
                 for fmt in dict.fromkeys(formats):
                     name = stem + suffixes[fmt]
                     path = stage / name
@@ -202,12 +234,12 @@ class StructuredDocumentPage:
                         with path.open("w", encoding="utf-8", newline="\n") as stream:
                             for page in pages:
                                 stream.write(json.dumps(self._replaceResources(page, refs), ensure_ascii=False, allow_nan=False) + "\n")
-                    elif fmt == "csv":
-                        write_csv(path, pages)
                     else:
-                        write_pdf(path, source, pages, fmt == "layered")
+                        pdfs[fmt] = path
                     pending[target] = path
                     exported["markdown" if fmt == "md" else fmt] = str(target)
+                if pdfs:
+                    export_pdfs(pdfs, source, pages)
                 backups, installed = {}, []
                 try:
                     for target, prepared in pending.items():
@@ -241,6 +273,7 @@ class StructuredDocumentPage:
 
     def releaseProjects(self):
         self._projects.clear()
+        self._completed.clear()
 
     # ========================= 【任务回调】 =========================
 
@@ -261,6 +294,12 @@ class StructuredDocumentPage:
 
     def _deliverMission(self, generation, funcName, *args):
         if self.connector and generation == self._callbackGeneration:
+            if funcName == "onMissionStart":
+                self._completed.clear()
+            elif funcName == "onMissionGet":
+                _, path, result = args
+                if isinstance(result, dict) and result.get("code") in (100, 101):
+                    self._completed[os.path.normcase(path)] = result
             self.connector.callQml(self.ctrlKey, funcName, *args)
 
     # ========================= 【内部】 =========================

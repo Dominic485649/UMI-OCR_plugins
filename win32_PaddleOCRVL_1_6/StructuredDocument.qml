@@ -25,6 +25,7 @@ TabPage {
     property var runPaths: []
     property var finishedPaths: []
     property bool parsing: false
+    property bool exporting: false
     property bool cancelRequested: false
     property string activeMissionId: ""
     property var structuredResult: documentResults[currentPath] || ({})
@@ -192,6 +193,7 @@ TabPage {
 
     function visibleBlocks() {
         if(!wholeDocument) return currentBlocks.map(block => Object.assign({}, block, {page: currentPage}))
+        if(structuredResult.data && structuredResult.data.blocks) return structuredResult.data.blocks
         const blocks = []
         for(const item of structuredResult.data && structuredResult.data.pages || [])
             for(const block of item.blocks || []) blocks.push(Object.assign({}, block, {page: Number(item.page)}))
@@ -268,10 +270,17 @@ TabPage {
     }
 
     function saveResult(directory) {
-        const formats = ["layered", "text", "md", "json", "csv", "jsonl"].filter(key => configs.getValue("output.files." + key))
-        const result = callPy("exportResult", structuredResult, directory, {formats: formats, ignoreBlank: configs.getValue("output.ignoreBlank")})
+        if(exporting) return
+        const formats = ["layered", "text", "md", "json", "jsonl"].filter(key => configs.getValue("output.files." + key))
+        const options = {formats: formats, ignoreBlank: configs.getValue("output.ignoreBlank")}
+        const partial = (structuredResult.metadata || {}).incomplete ? structuredResult : null
+        exporting = !!callPy("startExport", currentPath, directory, options, partial)
+    }
+
+    function onExportFinished(path, result) {
+        exporting = false
         if(result && result.ok) qmlapp.popup.simple(qsTr("导出完成"), result.details.directory + "\n" + result.message)
-        else if(result && result.details && result.details.chooseDirectory && !directory) exportDialog.open()
+        else if(result && result.details && result.details.chooseDirectory && path === currentPath) exportDialog.open()
         else qmlapp.popup.message(qsTr("导出失败"), result && result.message || qsTr("未知错误"), "error")
     }
 
@@ -459,10 +468,10 @@ TabPage {
                 destination: {title: qsTr("保存到"), optionsList: [["sourceFolder", qsTr("原文件旁的同名文件夹")], ["choose", qsTr("每次选择目录")]]},
                 files: {title: qsTr("保存文件类型"), type: "group", enabledFold: true, fold: false,
                     layered: {title: qsTr("双层可搜索 PDF (.layered.pdf)"), default: false},
-                    text: {title: qsTr("单层纯文本 PDF (.text.pdf)"), default: false},
+                    text: {title: qsTr("文字版 PDF（保留插图）(.text.pdf)"), default: false,
+                           toolTip: qsTr("按版面排版正文，保留原位置的插图。图中识别出的文字可搜索和复制。")},
                     md: {title: qsTr("Markdown (.md)"), default: true},
                     json: {title: qsTr("结构化 JSON (.json)"), default: true},
-                    csv: {title: qsTr("CSV 表格 (.csv)"), toolTip: qsTr("按原页码和区域导出，表格按行列展开。"), default: false},
                     jsonl: {title: qsTr("逐页 JSON (.jsonl)"), default: false}
                 },
                 ignoreBlank: {title: qsTr("忽略空白页"), default: true}
@@ -801,7 +810,7 @@ TabPage {
             id: resultControls
             spacing: size_.smallSpacing
             Button_ { objectName: "structuredCopy"; height: parent.height; text_: qsTr("复制"); onClicked: page.copyResult() }
-            Button_ { objectName: "structuredExport"; height: parent.height; text_: qsTr("导出"); onClicked: page.exportAll() }
+            Button_ { objectName: "structuredExport"; enabled: !page.exporting; height: parent.height; text_: page.exporting ? qsTr("导出中…") : qsTr("导出"); onClicked: page.exportAll() }
         }
         Item {
             id: resultNavigation
@@ -966,7 +975,7 @@ TabPage {
                 font.pixelSize: size_.text
                 color: theme.textColor
                 background: null
-                text: page.resultText(1)
+                text: page.resultTab === 1 ? page.resultText(1) : ""
             }
         }
         ScrollView {
@@ -989,7 +998,7 @@ TabPage {
                 font.pixelSize: size_.text
                 color: theme.textColor
                 background: null
-                text: page.resultText(2)
+                text: page.resultTab === 2 ? page.resultText(2) : ""
             }
         }
         ListView {
@@ -997,7 +1006,7 @@ TabPage {
             objectName: "structuredBlocks"
             anchors.fill: parent
             visible: false
-            model: page.resultBlocks
+            model: page.resultTab === 3 ? page.resultBlocks : []
             clip: true
             delegate: Rectangle {
                 width: blockList.width

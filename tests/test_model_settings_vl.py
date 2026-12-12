@@ -53,7 +53,6 @@ class VLTests(unittest.TestCase):
         return target
 
     def test_cached_multiformat_export(self):
-        import csv
         import fitz
         from win32_PaddleOCRVL_1_6.page import StructuredDocumentPage
         source = self.root / "报告.pdf"
@@ -77,16 +76,16 @@ class VLTests(unittest.TestCase):
         result = {"code": 100, "metadata": {"source": str(source)}, "data": {"pages": pages},
                   "markdown": "## Hello 中文"}
         controller = StructuredDocumentPage("test", None)
-        formats = ["md", "json", "jsonl", "csv", "layered", "text"]
+        formats = ["md", "json", "jsonl", "layered", "text"]
         exported = controller.exportResult(result, "", {"formats": formats, "ignoreBlank": True})
         self.assertTrue(exported["ok"], exported)
         dest = source.parent / "报告"
-        self.assertEqual(len(list(dest.iterdir())), 6)
+        self.assertEqual(len(list(dest.iterdir())), 5)
         self.assertEqual(json.loads((dest/"报告.jsonl").read_text("utf8"))["page"], 2)
         self.assertEqual(len(json.loads((dest/"报告.json").read_text("utf8"))["data"]["pages"]), 1)
         self.assertEqual((dest/"报告.md").read_text("utf8"), "## Hello 中文")
-        with (dest/"报告.csv").open(encoding="utf-8-sig", newline="") as f:
-            self.assertEqual(list(csv.reader(f))[-2:], [["2", "", "A,B", "第二列", ""], ["2", "", "", "C", "D"]])
+        self.assertFalse(controller.exportResult(result, dest, {"formats": ["csv"]})["ok"])
+        self.assertFalse((dest/"报告.csv").exists())
         with fitz.open(dest/"报告.layered.pdf") as pdf:
             self.assertEqual(len(pdf), 1)
             self.assertEqual(pdf[0].get_pixmap().samples, background)
@@ -107,6 +106,138 @@ class VLTests(unittest.TestCase):
         self.assertFalse(controller.exportResult(result, dest, {"formats": ["md","layered"]})["ok"])
         self.assertEqual((dest/"报告.md").read_bytes(), before)
         self.assertFalse(controller.exportResult(result, dest, {"formats": []})["ok"])
+
+    def test_pdf_wrap_bounds_and_crop_rotation(self):
+        import pymupdf as fitz
+        from win32_PaddleOCRVL_1_6.document_export import write_pdfs
+        source = self.root / "original.pdf"
+        paths = {name: self.root / (name + ".pdf") for name in ("text", "layered")}
+        pages = []
+        with fitz.open() as doc:
+            for angle in (0, 90, 180, 270):
+                p = doc.new_page(width=240, height=340)
+                p.set_cropbox(fitz.Rect(18, 28, 222, 301))
+                p.set_rotation(angle)
+                p.draw_rect(fitz.Rect(40, 20, 109, 112), fill=(0.2, 0.4, 0.8))
+                pages.append({"width": p.rect.width * 2, "height": p.rect.height * 2, "page": len(doc),
+                              "blocks": [{"content": "wrong merged text", "bbox": [[0, 0], [45, 45]]}],
+                              "sourceBlocks": [{"content": "微控制器的应用开发和寄存器的配置" * 3,
+                                                "bbox": [[40, 30], [320, 144]]},
+                                               {"content": "☑ Board Support", "bbox": [[40, 160], [176, 186]]}]})
+            doc.save(source)
+        write_pdfs(paths, source, pages)
+        with fitz.open(source) as original, fitz.open(paths["layered"]) as layered, fitz.open(paths["text"]) as text:
+            for a, b, c in zip(original, layered, text, strict=True):
+                self.assertEqual(a.get_pixmap().samples, b.get_pixmap().samples)
+                self.assertEqual(b.rect, c.rect)
+                for page in (b, c):
+                    lines = [l for block in page.get_text("dict", flags=0)["blocks"] for l in block["lines"]]
+                    self.assertGreaterEqual(len(lines), 4)
+                    self.assertIn("☑", page.get_text())
+                    self.assertNotIn("wrong", page.get_text())
+                    for line in lines:
+                        box = fitz.Rect(line["bbox"]) * page.rotation_matrix
+                        if box.y0 < 75:
+                            self.assertTrue(fitz.Rect(20, 15, 160, 72).contains(box), box)
+                            self.assertGreater(line["spans"][0]["size"], 8)
+                        else:
+                            self.assertTrue(fitz.Rect(20, 80, 88, 93).contains(box), box)
+
+    def test_pdf_figures_show_original_pixels_with_searchable_labels(self):
+        import pymupdf as fitz
+        from win32_PaddleOCRVL_1_6.document_export import write_pdfs
+        source = self.root / "figures.pdf"
+        paths = {name: self.root / (name + ".pdf") for name in ("text", "layered")}
+        pages, boxes = [], []
+        with fitz.open() as doc:
+            for angle in (0, 90, 180, 270):
+                p = doc.new_page(width=270, height=320)
+                p.set_cropbox(fitz.Rect(15, 24, 251, 300))
+                p.draw_rect(p.rect, fill=(1, 0, 0), color=None)
+                region = fitz.Rect(30, 40, 160, 112)
+                p.draw_rect(region, fill=(0, 0, 1), color=None)
+                p.set_rotation(angle)
+                box = region * p.rotation_matrix
+                boxes.append(box)
+                pages.append({"page": len(doc), "width": p.rect.width * 2, "height": p.rect.height * 2,
+                              "blocks": [{"content": "stale", "bbox": [[0, 0], [50, 50]]}],
+                              "sourceBlocks": [
+                                  {"category": "figure", "content": "图内标注",
+                                   "bbox": [[box.x0*2, box.y0*2], [box.x1*2, box.y1*2]]},
+                                  {"category": "text", "content": "PIN",
+                                   "bbox": [[box.x0*2+10, box.y0*2+10], [box.x0*2+72, box.y0*2+30]]},
+                                  {"category": "caption", "content": "图题", "bbox": [[40, 4], [156, 40]]}]})
+            doc.save(source)
+        write_pdfs(paths, source, pages)
+        with fitz.open(source) as original, fitz.open(paths["layered"]) as layered, fitz.open(paths["text"]) as text:
+            for a, b, c, box in zip(original, layered, text, boxes, strict=True):
+                self.assertEqual(a.get_pixmap().samples, b.get_pixmap().samples)
+                self.assertEqual(len(c.get_images()), 1)
+                for term in ("图内标注", "PIN"):
+                    hits = c.search_for(term)
+                    self.assertEqual(len(hits), 1)
+                    self.assertTrue(box.contains(hits[0]))
+                # A visible OCR overlay, incorrect rotation or full-page backdrop changes these samples.
+                interior = c.get_pixmap(clip=box + (2, 2, -2, -2))
+                self.assertEqual(interior.samples, b"\x00\x00\xff" * interior.width * interior.height)
+                self.assertEqual(c.get_pixmap(clip=fitz.Rect(0, 0, 4, 4)).samples, b"\xff" * 48)
+                caption = c.get_pixmap(clip=fitz.Rect(20, 2, 78, 20))
+                self.assertTrue(c.search_for("图题"))
+                self.assertLess(min(caption.samples), 128)
+
+    def test_text_pdf_preserves_image_only_blocks_without_exported_assets(self):
+        import pymupdf as fitz
+        from PIL import Image
+        from win32_PaddleOCRVL_1_6.page import StructuredDocumentPage
+        source = self.root / "chart.png"
+        with Image.new("RGB", (240, 180), "red") as bitmap:
+            bitmap.paste("blue", (40, 50, 200, 140))
+            bitmap.save(source)
+        block = {"category": "header", "label": "header_image", "bbox": [[20, 25], [100, 70]], "content": ""}
+        page = {"page": 1, "width": 120, "height": 90, "blocks": [block], "resources": []}
+        result = {"code": 101, "metadata": {"source": str(source)}, "data": {"pages": [page]}}
+        controller = StructuredDocumentPage("test", None)
+        options = {"formats": ["text"], "ignoreBlank": True}
+        exported = controller.exportResult(result, self.root, options)
+        self.assertTrue(exported["ok"], exported)
+        target = self.root / "chart.text.pdf"
+        with fitz.open(target) as doc:
+            p = doc[0]
+            self.assertEqual(len(p.get_images()), 1)
+            self.assertEqual(p.get_text().strip(), "")
+            self.assertEqual(p.get_pixmap(clip=fitz.Rect(24, 30, 96, 60)).samples, b"\x00\x00\xff" * 72 * 30)
+            self.assertEqual(p.get_pixmap(clip=fitz.Rect(0, 0, 4, 4)).samples, b"\xff" * 48)
+        block.update(category="figure", label="chart", content="示波器")
+        exported = controller.exportResult(result, self.root, {"formats": ["text", "layered"]})
+        self.assertTrue(exported["ok"], exported)
+        for kind in ("text", "layered"):
+            with fitz.open(self.root / ("chart." + kind + ".pdf")) as doc:
+                self.assertTrue(doc[0].search_for("示波器"))
+                self.assertEqual(doc[0].get_pixmap(clip=fitz.Rect(24, 30, 96, 60)).samples, b"\x00\x00\xff" * 72 * 30)
+        previous = target.read_bytes()
+        source.unlink()
+        self.assertFalse(controller.exportResult(result, self.root, options)["ok"])
+        self.assertEqual(target.read_bytes(), previous)
+
+    def test_async_export_cache_and_close(self):
+        from win32_PaddleOCRVL_1_6.page import StructuredDocumentPage
+        connector = Mock()
+        page = StructuredDocumentPage("doc", connector)
+        source = str(self.root / "report.pdf")
+        result = {"code": 100, "data": {"pages": [{"page": 1, "text": "cached"}]},
+                  "metadata": {"source": source}, "markdown": "cached"}
+        page._deliverMission(0, "onMissionGet", "id", source, result)
+        queued = threading.Event()
+        connector.callFunc.side_effect = lambda *args: queued.set()
+        self.assertTrue(page.startExport(source, str(self.root), {"formats": ["md"]}))
+        self.assertFalse(page.startExport(source, str(self.root), {"formats": ["md"]}))
+        self.assertTrue(queued.wait(5))
+        callback, path, reply = connector.callFunc.call_args.args
+        self.assertTrue(reply["ok"])
+        self.assertEqual((self.root / "report.md").read_text(), "cached")
+        page.close()
+        callback(path, reply)
+        connector.callQml.assert_called_once_with("doc", "onMissionGet", "id", source, result)
 
     def test_all_user_chinese_messages_are_stable_templates(self):
         import ast

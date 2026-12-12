@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "win32_PaddleOCRVL_1_6",
   "name": "PaddleOCR-VL 1.8",
-  "version": "3.2.3",
+  "version": "3.2.4",
   "host_api": ">=2.11,<3.0",
   "platform": [
     "win32"

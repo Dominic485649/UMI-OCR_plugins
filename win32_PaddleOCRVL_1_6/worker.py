@@ -1328,8 +1328,8 @@ def _restructure_completed(results, options, image_refs=None):
                 warnings.append(tr('第 {page} 页重组后的图片资源无法唯一关联：{reference}', page=record["page"], reference=ref))
         prepared.append((record, raw, blocks, markdown, warnings))
     for record, raw, blocks, markdown, warnings in prepared:
-        # Searchable PDFs and paged CSV must keep continuation text on its original page.
-        fields = ("bbox", "content", "category", "categoryName")
+        # Keep continuation text on its original page in both PDF formats.
+        fields = ("bbox", "content", "category", "categoryName", "label")
         source_blocks = [{k: b.get(k) for k in fields} for b in record.get("blocks", [])]
         if source_blocks != [{k: b.get(k) for k in fields} for b in blocks]:
             record["sourceBlocks"] = source_blocks
