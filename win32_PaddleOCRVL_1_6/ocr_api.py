@@ -1,4 +1,4 @@
-"""PaddleOCR-VL 1.6 Spotting OCR capability for MissionOCR."""
+"""PaddleOCR-VL 1.8 Spotting OCR capability for MissionOCR."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ class Api:
 
     def __init__(self, argd):
         self._globalArgd = dict(argd or {})
-        self._argd = checks.mergeArgd(self._globalArgd)
+        self._argd = checks.mergeArgd(self._globalArgd, capability_type="ocr")
         self._runtime = _sharedService()
         self._worker = _WorkerClient()
         self._workerKey = None
@@ -42,7 +42,7 @@ class Api:
 
     def start(self, argd):
         self._cancelled.clear()
-        merged = checks.mergeArgd(self._globalArgd, argd)
+        merged = checks.mergeArgd(self._globalArgd, argd, capability_type="ocr")
         with self._lock:
             self._argd = merged
             try:
@@ -147,7 +147,7 @@ class Api:
             self._state = "unloaded"
 
     def health(self, argd):
-        merged = checks.mergeArgd(self._globalArgd, argd)
+        merged = checks.mergeArgd(self._globalArgd, argd, capability_type="ocr")
         details = {"worker": str(Path(__file__).with_name("worker.py"))}
         try:
             if not Path(details["worker"]).is_file() or not Path(details["worker"]).parent.joinpath("vendor").is_dir():

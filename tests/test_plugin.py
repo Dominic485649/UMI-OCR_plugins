@@ -1,4 +1,4 @@
-"""Focused contract tests for the PaddleOCR-VL 1.6 dual-mode plugin.
+"""Focused contract tests for the PaddleOCR-VL 1.8 dual-mode plugin.
 
 These tests deliberately use a tiny HTTP server and a tiny JSON-lines worker;
 they do not import Paddle or load a GGUF.  Real GPU/Pipeline validation is a
@@ -494,7 +494,9 @@ def test_document_uses_restructured_pages(plugin_root):
     )
 
     class Engine:
-        def predict(self, *_args, **_kwargs):
+        def predict(self, *_args, **kwargs):
+            _assert(kwargs["max_new_tokens"] == 16384, "default document region budget")
+            self.flags = tuple(kwargs[key] for key in ("use_chart_recognition", "use_seal_recognition", "use_ocr_for_image_block"))
             return [raw_page]
 
         def restructure_pages(self, pages, **kwargs):
@@ -510,6 +512,10 @@ def test_document_uses_restructured_pages(plugin_root):
         worker._engine, worker._mode = Engine(), "document"
         try:
             result = worker._document({"path": str(source), "options": {"concatenatePages": True}})
+            _assert(worker._engine.flags == (True, True, True), "default region recognition")
+            for index, key in enumerate(("recognizeCharts", "recognizeSeals", "ocrImageBlocks")):
+                worker._document({"path": str(source), "options": {key: False}})
+                _assert(worker._engine.flags == tuple(i != index for i in range(3)), key)
         finally:
             worker._engine, worker._mode = old_engine, old_mode
     block = result["data"]["pages"][0]["blocks"][0]
@@ -660,7 +666,7 @@ def main():
     finally:
         server.shutdown()
         server.server_close()
-    print("PaddleOCR-VL 1.6 dual-mode plugin mock regression passed.")
+    print("PaddleOCR-VL 1.8 dual-mode plugin mock regression passed.")
 
 
 if __name__ == "__main__":

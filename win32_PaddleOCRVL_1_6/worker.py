@@ -1,4 +1,4 @@
-"""Private PaddleOCR-VL 1.6 Pipeline worker.
+"""Private PaddleOCR-VL 1.8 Pipeline worker.
 
 The host process never imports Paddle/PaddleX.  This child owns the official
 PaddleOCR-VL pipeline and talks to its shared llama.cpp server over the
@@ -29,13 +29,13 @@ sys.path.insert(0, str(PLUGIN_DIR))
 if __package__:
     from .runtime_archive_bootstrap import mount_shared_worker, prepare_archives, prepare_shared
     from . import budgets, asset_paths
-    from .checks import tr, usesWinML, loadManifest
+    from .checks import DEFAULT_IMAGE_OUTPUT_TOKENS, tr, usesWinML, loadManifest
     from .cuda_runtime_check import CudaCheckError, check_cuda, load_support
 else:  # worker.py 作为独立解释器入口
     from runtime_archive_bootstrap import mount_shared_worker, prepare_archives, prepare_shared
     import budgets
     import asset_paths
-    from checks import tr, usesWinML, loadManifest
+    from checks import DEFAULT_IMAGE_OUTPUT_TOKENS, tr, usesWinML, loadManifest
     from cuda_runtime_check import CudaCheckError, check_cuda, load_support
 
 _winml_runtime = None
@@ -327,7 +327,7 @@ def _probe_dependencies(config):
         "paddlex": str(getattr(paddlex, "__version__", "unknown")),
         "cudaCompiled": bool(paddle.is_compiled_with_cuda()),
     }
-    required = {"paddleocr": (3, 7, 0), "paddlex": (3, 7, 2)}
+    required = {"paddleocr": (3, 8, 0), "paddlex": (3, 8, 0)}
     for package, minimum in required.items():
         raw = details[package]
         parts = []
@@ -381,18 +381,18 @@ def _create_document_engine(config):
     if not (layout_dir / "inference.json").is_file():
         raise FileNotFoundError(tr('版面检测模型目录缺少 inference.json: {layout_dir}', layout_dir=layout_dir))
     _device_check(config.get("device", "gpu:0"))
-    pipeline = load_pipeline_config("PaddleOCR-VL-1.6")
+    pipeline = load_pipeline_config("PaddleOCR-VL-1.8")
     pipeline["SubModules"]["LayoutDetection"]["model_dir"] = str(layout_dir)
     _client_kwargs(pipeline, config.get("timeout", 120))
     engine = PaddleOCRVL(
-        pipeline_version="v1.6",
+        pipeline_version="v1.8",
         vl_rec_backend="llama-cpp-server",
         vl_rec_server_url=str(config["baseUrl"]),
         vl_rec_api_model_name="paddlevl",
         layout_detection_model_dir=str(layout_dir),
         vl_rec_max_concurrency=1,
         use_layout_detection=True,
-        # The v1.6 config defaults these three to false.  Document mode is
+        # The v1.8 config defaults these three to false.  Document mode is
         # explicitly the full layout product: charts, seals and image regions
         # are therefore sent through the same VLM flow instead of being left
         # as unprocessed layout-only boxes.
@@ -436,20 +436,24 @@ def _install_document_failure_isolation(engine):
         return engine
 
     def isolated(self, batch_dict_by_pixel, has_spotting, vlm_kwargs):
-        if vlm_kwargs is None:
-            vlm_kwargs = {}
-        else:
-            vlm_kwargs = dict(vlm_kwargs)
+        vlm_kwargs = dict(vlm_kwargs or {})
+        image_limit = vlm_kwargs.pop("image_max_output_tokens", DEFAULT_IMAGE_OUTPUT_TOKENS)
+        source_page = vlm_kwargs.pop("source_page", None)
         if vlm_kwargs.get("max_new_tokens") is None:
-            vlm_kwargs["max_new_tokens"] = 4096
+            vlm_kwargs["max_new_tokens"] = 16384
         for pixel_key, pixel_info in batch_dict_by_pixel.items():
-            min_px, max_px = pixel_key
+            min_px, max_px = pixel_key[:2]
+            is_table = len(pixel_key) == 3 and pixel_key[2] == "table"
+            is_image = len(pixel_key) == 3 and pixel_key[2] == "image"
+            is_long_code = len(pixel_key) == 3 and pixel_key[2] == "algorithm"
             kwargs = {
                 "use_cache": True,
                 "min_pixels": min_px,
                 "max_pixels": max_px,
                 **vlm_kwargs,
             }
+            if is_image:
+                kwargs["max_new_tokens"] = min(image_limit, kwargs["max_new_tokens"])
             results = []
             for image, query, block_id in zip(
                 pixel_info.get("images", []),
@@ -457,33 +461,46 @@ def _install_document_failure_isolation(engine):
                 pixel_info.get("vlm_block_ids", []),
             ):
                 _remaining()
-                _progress(tr('识别区域：{region}', region=str(block_id)))
-                payload = {"image": image, "query": query}
-                last_error = None
-                result = None
+                last_error = result = None
+                truncated = False
                 for attempt in range(2):
                     try:
                         _remaining()
-                        signal_start = len(_generation_signals)
-                        candidates = list(
-                            self.vl_rec_model.predict(
-                                [payload],
-                                skip_special_tokens=False if has_spotting else True,
-                                **kwargs,
+                        if source_page is None:
+                            _progress(tr('识别区域：{region}', region=str(block_id)))
+                        else:
+                            _progress(tr('第 {page} 页区域 {region}（第 {attempt} 次识别）',
+                                         page=source_page, region=block_id[1], attempt=attempt + 1))
+                        retry_image = is_image and truncated
+                        # Smaller code crops reduce continuation past the printed lines.
+                        split = (is_long_code or retry_image) and kwargs["max_new_tokens"] >= 512
+                        crops = _split_text_crop(image) if split else [image]
+                        # Splitting shares the same total output budget as one request.
+                        call_options = {**kwargs, "max_new_tokens": kwargs["max_new_tokens"] // len(crops)}
+                        if retry_image:
+                            call_options["repetition_penalty"] = 1.12
+                        parts = []
+                        for crop in crops:
+                            signal_start = len(_generation_signals)
+                            candidates = list(
+                                self.vl_rec_model.predict(
+                                    [{"image": crop, "query": query}],
+                                    skip_special_tokens=not (has_spotting or is_table),
+                                    **call_options,
+                                )
                             )
-                        )
-                        if len(candidates) != 1 or not isinstance(candidates[0], dict):
-                            raise ValueError(tr('VLM 返回结果不是单个对象'))
-                        candidate = candidates[0]
-                        if "result" not in candidate:
-                            raise ValueError(tr('VLM 返回对象缺少 result 字段'))
-                        if candidate.get("result") is not None and not isinstance(
-                            candidate.get("result"), str
-                        ):
-                            raise ValueError(tr('VLM result 字段不是字符串'))
-                        if _truncated(candidate, _generation_signals[signal_start:]):
-                            raise ValueError(tr('OUTPUT_TRUNCATED：区域输出被截断，请提高输出预算或缩小输入区域。'))
-                        result = candidate
+                            if len(candidates) != 1 or not isinstance(candidates[0], dict):
+                                raise ValueError(tr('VLM 返回结果不是单个对象'))
+                            candidate = candidates[0]
+                            if "result" not in candidate:
+                                raise ValueError(tr('VLM 返回对象缺少 result 字段'))
+                            if candidate["result"] is not None and not isinstance(candidate["result"], str):
+                                raise ValueError(tr('VLM result 字段不是字符串'))
+                            truncated = _truncated(candidate, _generation_signals[signal_start:])
+                            if truncated:
+                                raise ValueError(tr('OUTPUT_TRUNCATED：区域输出被截断，请提高输出预算或缩小输入区域。'))
+                            parts.append(candidate["result"])
+                        result = candidate if len(crops) == 1 else {"result": "\n".join(part for part in parts if part)}
                         break
                     except Exception as exc:  # region failures are isolated
                         last_error = exc
@@ -501,6 +518,7 @@ def _install_document_failure_isolation(engine):
                                 "maxPixels": int(max_px),
                             },
                             "prompt": str(query),
+                            "maxOutputTokens": kwargs["max_new_tokens"],
                             "retries": 1,
                             "error": str(last_error or tr('未知 VLM 错误'))[:500],
                         }
@@ -513,18 +531,32 @@ def _install_document_failure_isolation(engine):
     return engine
 
 
+def _split_text_crop(image):
+    import numpy as np
+
+    third = image.shape[0] // 3
+    if third < 32:
+        return [image]
+    # Choose the least occupied row near the middle to avoid cutting a line of text.
+    dark = (image[third:-third].min(axis=2) < 160).sum(axis=1)
+    blankest = np.flatnonzero(dark == dark.min())
+    middle = image.shape[0] // 2 - third
+    cut = third + int(blankest[np.argmin(np.abs(blankest - middle))])
+    return [image[:cut], image[cut:]]
+
+
 def _create_spotting_engine(config):
     from paddleocr import PaddleOCRVL
     from paddlex.inference import load_pipeline_config
 
-    pipeline = _client_kwargs(load_pipeline_config("PaddleOCR-VL-1.6"), config.get("timeout", 120))
+    pipeline = _client_kwargs(load_pipeline_config("PaddleOCR-VL-1.8"), config.get("timeout", 120))
 
     # Do not give the spotting path a layout model directory.  It must use the
     # official no-layout flow, whose prompt_label="spotting" applies
     # pre_process_for_spotting (2x LANCZOS below 1500x1500) and the official
     # 1605632 pixel visual budget.
     engine = PaddleOCRVL(
-        pipeline_version="v1.6",
+        pipeline_version="v1.8",
         vl_rec_backend="llama-cpp-server",
         vl_rec_server_url=str(config["baseUrl"]),
         vl_rec_api_model_name="paddlevl",
@@ -784,7 +816,7 @@ def _spotting(request):
     partial = bool(failed_tiles or warnings)
     return {"code": 100 if blocks or partial else 101, "data": blocks, "warnings": warnings, "partial": partial,
         "confidenceSupported": False,
-        "metadata": {"source": str(request.get("originalPath") or source), "pipeline": "PaddleOCR-VL-1.6", "mode": tr('文字识别'), "failedTiles": failed_tiles,
+        "metadata": {"source": str(request.get("originalPath") or source), "pipeline": "PaddleOCR-VL-1.8", "mode": tr('文字识别'), "failedTiles": failed_tiles,
             "textRecognition": {"sourceWidth": width, "sourceHeight": height, "coordinateScale": 1.0,
                 "imageMaxPixels": SPOTTING_MAX_PIXELS, "minPixels": SPOTTING_MIN_PIXELS, "initialTiles": len(boxes), "calls": calls,
                 "tiles": records, "overlapPixels": budgets.TILE_OVERLAP}}}
@@ -1020,9 +1052,13 @@ def _document_page(source, options, original_page):
     _remaining()
     _progress(tr('检测版面与裁剪区域'))
     pages = list(_engine.predict(
-        str(source), preprocess_options=options, use_layout_detection=True, use_chart_recognition=True,
-        use_seal_recognition=True, use_ocr_for_image_block=True, layout_shape_mode="poly",
-        temperature=0, max_new_tokens=int(options.get("maxOutputTokens", 4096)), use_queues=False,
+        str(source), preprocess_options=options, use_layout_detection=True,
+        use_chart_recognition=options.get("recognizeCharts", True),
+        use_seal_recognition=options.get("recognizeSeals", True),
+        use_ocr_for_image_block=options.get("ocrImageBlocks", True), layout_shape_mode="poly",
+        temperature=0, max_new_tokens=int(options.get("maxOutputTokens", 16384)), use_queues=False,
+        vlm_extra_args={"image_max_output_tokens": options.get("imageMaxOutputTokens", DEFAULT_IMAGE_OUTPUT_TOKENS),
+                        "source_page": original_page},
     ))
     if len(pages) != 1:
         raise ValueError(tr('INVALID_MODEL_OUTPUT：单页文档推理未返回单页结果，不能当作无字。'))
@@ -1030,7 +1066,7 @@ def _document_page(source, options, original_page):
         return {
             "code": 101, "text": "", "markdown": "", "warnings": [],
             "data": {"schemaVersion": 1, "pages": [], "blocks": [], "assets": []},
-            "metadata": {"source": str(source), "pipeline": "PaddleOCR-VL-1.6"},
+            "metadata": {"source": str(source), "pipeline": "PaddleOCR-VL-1.8"},
         }
 
     # This is the official page-level layout / crop / reading-order pipeline.
@@ -1164,7 +1200,7 @@ def _document_page(source, options, original_page):
         return {
             "code": 101, "text": "", "markdown": "", "warnings": warnings,
             "data": {"schemaVersion": 1, "pages": page_data, "blocks": [], "assets": assets},
-            "metadata": {"source": str(source), "pipeline": "PaddleOCR-VL-1.6"},
+            "metadata": {"source": str(source), "pipeline": "PaddleOCR-VL-1.8"},
         }
     data = {
         "schemaVersion": 1,
@@ -1193,7 +1229,7 @@ def _document_page(source, options, original_page):
             "sourceStem": source.stem,
             "pageCount": len(page_data),
             "blockCount": len(flat_blocks),
-            "pipeline": "PaddleOCR-VL-1.6",
+            "pipeline": "PaddleOCR-VL-1.8",
             "partialBlocks": partial_blocks,
             "mode": tr('文档解析'),
             "useLayoutDetection": True,
@@ -1231,7 +1267,7 @@ def _combine_document(source, results, failed_pages, total):
         "data": {"schemaVersion": 1, "pages": pages, "blocks": blocks, "assets": assets, "text": text, "markdown": markdown},
         "metadata": {"schema": "DocumentResultV1", "source": str(source), "sourceStem": source.stem,
             "pageCount": len(pages), "selectedPageCount": total, "blockCount": len(blocks),
-            "pipeline": "PaddleOCR-VL-1.6", "partialBlocks": partial_blocks, "failedPages": failed_pages,
+            "pipeline": "PaddleOCR-VL-1.8", "partialBlocks": partial_blocks, "failedPages": failed_pages,
             "mode": tr('文档解析'), "useLayoutDetection": True, "processBoundary": "separate-worker-stdio-ipc"}}
 
 
@@ -1292,6 +1328,11 @@ def _restructure_completed(results, options, image_refs=None):
                 warnings.append(tr('第 {page} 页重组后的图片资源无法唯一关联：{reference}', page=record["page"], reference=ref))
         prepared.append((record, raw, blocks, markdown, warnings))
     for record, raw, blocks, markdown, warnings in prepared:
+        # Keep continuation text on its original page in both PDF formats.
+        fields = ("bbox", "content", "category", "categoryName", "label")
+        source_blocks = [{k: b.get(k) for k in fields} for b in record.get("blocks", [])]
+        if source_blocks != [{k: b.get(k) for k in fields} for b in blocks]:
+            record["sourceBlocks"] = source_blocks
         record.update(raw=raw, blocks=blocks, markdown=markdown, text="\n".join(b["content"] for b in blocks if b["content"].strip()))
     page_warnings = {id(record): warnings for record, _, _, _, warnings in prepared}
     for result in results:
@@ -1300,6 +1341,7 @@ def _restructure_completed(results, options, image_refs=None):
                 if warning not in result.setdefault("warnings", []):
                     result["warnings"].append(warning)
         result["data"]["blocks"] = [{"page": page["page"], **block} for page in result["data"]["pages"] for block in page["blocks"]]
+    return all(callable(getattr(page, "_markdown_postprocess", None)) for page in restructured)
 
 
 def _document(request):
@@ -1313,7 +1355,8 @@ def _document(request):
     results, failures, selection = [], [], []
     with tempfile.TemporaryDirectory(prefix="document-pages-", dir=_work_root()) as temporary:
         with budgets.document_pages(source, options.get("pageRange"), temporary, _task_deadline,
-                                    prepared=bool(request.get("preparedInput"))) as (selection, inputs):
+                                    prepared=bool(request.get("preparedInput")),
+                                    retain_pages=bool(options.get("mergeTables", True) and options.get("relevelTitles", True))) as (selection, inputs):
             iterator = iter(inputs)
             try:
                 for number in selection:
@@ -1347,17 +1390,19 @@ def _document(request):
                 close = getattr(iterator, "close", None)
                 if callable(close):
                     close()
+        try:
+            enhanced = _restructure_completed(results, options, image_refs)
+        except Exception as exc:
+            enhanced = False
+            if results:
+                results[0].setdefault("warnings", []).append(tr("跨页重组失败，已保留逐页结果：{error}", error=str(exc)))
     if not results and failures:
         return {"code": 908 if time.monotonic() >= _task_deadline else 904,
             "data": tr("文档没有页面成功解析，请检查模型服务、输入文件与执行预算。"), "partial": False,
             "warnings": [item["error"] for item in failures], "metadata": {"failedPages": failures},
             "errorType": "TASK_DEADLINE" if time.monotonic() >= _task_deadline else "PIPELINE_ERROR"}
-    try:
-        _restructure_completed(results, options, image_refs)
-    except Exception as exc:
-        if results:
-            results[0].setdefault("warnings", []).append(tr("跨页重组失败，已保留逐页结果：{error}", error=str(exc)))
     final = _combine_document(original_source, results, failures, len(selection))
+    final["metadata"]["documentPostprocess"] = bool(enhanced)
     final["metadata"]["concatenatePages"] = bool(options.get("concatenatePages", True))
     if _asset_output_root is not None:
         final["metadata"]["assetBudget"] = {"bytes": _asset_output_bytes, "count": _asset_output_count,

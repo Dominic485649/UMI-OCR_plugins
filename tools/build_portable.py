@@ -3,6 +3,7 @@ import json
 import sys
 import hashlib
 import zipfile
+import tarfile
 import shutil
 from pathlib import Path
 
@@ -18,6 +19,39 @@ def facts(file):
 
 def write(path, obj):
     path.write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding='utf8')
+
+
+def install_doc_postprocess(inputs, target):
+    source = json.loads((VL/'doc_core/UPSTREAM.json').read_text('utf8'))['docPostprocess']
+    archive = inputs/'postprocess.tar.gz'
+    if facts(archive)['sha256'] != source['sha256']:
+        raise ValueError("Document post-processing model archive checksum mismatch")
+    dest = target/'resources/doc-postprocess'
+    dest.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive, 'r:gz') as tar:
+        for member in tar:
+            parts = Path(member.name).parts
+            if (not parts or parts[0] != 'PaddleOCR-VL-1.8-doc-postprocess-models'
+                    or '..' in parts or not (member.isdir() or member.isfile())):
+                raise ValueError(member.name)
+            if member.isdir():
+                continue
+            file = dest.joinpath(*parts[1:])
+            if file.suffix not in ('.json', '.safetensors'):
+                raise ValueError(member.name)
+            file.parent.mkdir(parents=True, exist_ok=True)
+            with tar.extractfile(member) as src, file.open('wb') as out:
+                shutil.copyfileobj(src, out)
+    wheels = json.loads((ROOT/'tools/vl-postprocess-wheels.json').read_text('utf8'))
+    for name, digest in wheels.items():
+        wheel = inputs/name
+        if facts(wheel)['sha256'] != digest:
+            raise ValueError(name)
+        with zipfile.ZipFile(wheel) as bundle:
+            for item in bundle.infolist():
+                parts = Path(item.filename).parts
+                if not ({'tests', '__pycache__'} & set(parts)) and not item.filename.endswith(('.pyi', '.pyc')):
+                    bundle.extract(item, target/'vendor')
 
 
 def build(source, stage, refresh):
@@ -61,6 +95,7 @@ def build(source, stage, refresh):
                 else:
                     shutil.copy2(p,dest)
     if source == VL:
+        install_doc_postprocess(stage/'inputs', target)
         shutil.copytree(VL/'doc_core',target/'doc_core',dirs_exist_ok=True,ignore=shutil.ignore_patterns('__pycache__'))
         (target/'vision').mkdir(exist_ok=True)
         for name in ('preprocess.py','coordinates.py','native_runtime.py'):

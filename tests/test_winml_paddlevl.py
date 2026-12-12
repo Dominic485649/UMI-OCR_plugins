@@ -16,6 +16,66 @@ from win32_PaddleOCRVL_1_6 import api, budgets, checks, page, runtime, winml_lay
 
 
 class WindowsMlLayoutContract(unittest.TestCase):
+    def test_image_ocr_budget_limits_split_retry_and_leaves_text_budget(self):
+        from win32_PaddleOCRVL_1_6 import worker
+        import numpy as np
+
+        image = np.full((120, 30, 3), 255, np.uint8)
+        code = np.full((660, 50, 3), 255, np.uint8)
+        calls = []
+
+        def predict(payloads, **options):
+            payload, = payloads
+            calls.append((payload["query"], payload["image"].shape[0], options["max_new_tokens"],
+                          options.get("repetition_penalty")))
+            if payload["query"] == "figure" and payload["image"] is image:
+                return [{"result": "truncated", "finish_reason": "length"}]
+            return [{"result": "line"}]
+
+        class Engine:
+            vl_rec_model = SimpleNamespace(predict=predict)
+
+            def _paddleocr_vl_run_vl_recognition_batches(self, *_args):
+                raise AssertionError("The region isolation wrapper is required")
+
+        engine = worker._install_document_failure_isolation(Engine())
+        image_group = {"images": [image], "queries": ["figure"], "vlm_block_ids": [(0, 6)]}
+        text_group = {"images": [image], "queries": ["body"], "vlm_block_ids": [(0, 7)]}
+        code_group = {"images": [code], "queries": ["code"], "vlm_block_ids": [(0, 8)]}
+        groups = {(1, 2, "image"): image_group, (1, 2): text_group, (1, 2, "algorithm"): code_group}
+        with patch.object(worker, "_progress") as progress:
+            engine._paddleocr_vl_run_vl_recognition_batches(groups, False, {"source_page": 162})
+        self.assertEqual(calls, [("figure", 120, 4096, None), ("figure", 60, 2048, 1.12),
+                                 ("figure", 60, 2048, 1.12), ("body", 120, 16384, None),
+                                 ("code", 330, 8192, None), ("code", 330, 8192, None)])
+        self.assertEqual(image_group["vlm_results"], [{"result": "line\nline"}])
+        self.assertEqual(progress.call_args_list[1].args[0], worker.tr(
+            '第 {page} 页区域 {region}（第 {attempt} 次识别）', page=162, region=6, attempt=2
+        ))
+        calls.clear()
+        with patch.object(worker, "_progress"):
+            engine._paddleocr_vl_run_vl_recognition_batches(
+                groups, False, {"image_max_output_tokens": 1536, "max_new_tokens": 1280}
+            )
+        self.assertEqual([call[2] for call in calls], [1280, 640, 640, 1280, 640, 640])
+
+    def test_low_confidence_code_extends_incomplete_table_only_over_text_rows(self):
+        import numpy as np
+
+        image = np.full((200, 140, 3), 255, np.uint8)
+        boxes = np.array([[21, .3635, 20, 20, 100, 65], [1, .2787, 18, 18, 120, 165]], np.float32)
+        for has_text in (False, True):
+            with self.subTest(has_text=has_text):
+                if has_text:
+                    for row in (80, 100, 120):
+                        image[row:row+3, 24:70] = 0
+                prediction = {"boxes": boxes.copy(), "quad": np.zeros((2, 8)), "qi": np.array([30, 71])}
+                threshold = layout._recover_code_extent(prediction, image, .30)
+                self.assertEqual(threshold, 0.0 if has_text else .30)
+                self.assertEqual(prediction["qi"].tolist(), [71] if has_text else [30, 71])
+                if has_text:
+                    self.assertEqual(prediction["boxes"][0, 1], boxes[1, 1])
+
     def test_320_never_falls_back_to_legacy_paddle(self):
         for profile in (None, 'paddle-gpu', 'unknown'):
             with self.subTest(profile=profile), patch.object(checks, 'loadManifest', return_value={
@@ -66,9 +126,12 @@ class WindowsMlLayoutContract(unittest.TestCase):
                                                for name, shape in layout.INPUTS.items()],
                                    'outputs': [{'name': name, 'type': dtype, 'shape': shape}
                                                for name, (dtype, shape) in layout.OUTPUTS.items()]}
-        worker.run.return_value = {'fetch_name_0': np.array([[22, .98, 2, 4, 20, 30, 0]], np.float32),
+        worker.run.return_value = {'fetch_name_0': np.array([[22, .98, 2, 4, 18, 5, 20, 26, 2, 28]], np.float32),
                                   'fetch_name_1': np.array([1], np.int32),
-                                  'fetch_name_2': np.ones((1, 200, 200), np.int32)}
+                                  'fetch_name_2': np.arange(300, dtype=np.int64)[None, :],
+                                  'fetch_name_3': np.zeros((1, 300, 300), np.float32),
+                                  'fetch_name_4': np.zeros((1, 300, 300), np.float32),
+                                  'fetch_name_5': np.zeros((1, 5), np.float32)}
         predictor = layout.LayoutPredictor(worker, {'threshold': .5, 'layout_nms': False,
                                             'layout_unclip_ratio': 1, 'layout_merge_bboxes_mode': 'large'}, lambda: 2)
         polygon = [[2, 4], [18, 5], [20, 26], [16, 30], [2, 28]]
@@ -84,6 +147,23 @@ class WindowsMlLayoutContract(unittest.TestCase):
         self.assertNotIn('input_img', public)
         self.assertEqual(public['boxes'], boxes)
         self.assertLess(len(json.dumps(public)), 1024)
+
+
+    def test_equal_size_projector_is_verified_by_content(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/"renamed.gguf"
+            good = b"new eighteen"
+            row = {"bytes": len(good), "sha256": hashlib.sha256(good).hexdigest(), "name": "1.8-mmproj.gguf"}
+            manifest = {"model_downloads": {"paddlevl-mmproj": {"files": [row]}}}
+            header = {"version": 3, "architecture": "clip", "keys": []}
+            with patch.object(checks, "loadManifest", return_value=manifest), patch.object(checks, "readGgufHeader", return_value=header):
+                path.write_bytes(b"x" * len(good))
+                with self.assertRaises(checks.CheckError) as error:
+                    checks.checkGguf(path, "mmproj", True)
+                self.assertEqual(error.exception.details["option"], "service.mmprojModel")
+                path.write_bytes(good)
+                self.assertEqual(checks.checkGguf(path, "mmproj", True), header)
 
 
 class SharedServiceCancellation(unittest.TestCase):

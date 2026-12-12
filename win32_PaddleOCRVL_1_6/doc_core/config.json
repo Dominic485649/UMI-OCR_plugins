@@ -1,13 +1,21 @@
 {
-  "pipeline_name": "PaddleOCR-VL-1.6",
+  "pipeline_name": "PaddleOCR-VL-1.8",
   "batch_size": 64,
   "use_queues": true,
   "use_doc_preprocessor": false,
   "use_layout_detection": true,
+  "use_layout_deform": false,
+  "layout_deform_conf_thresh": 0.9,
+  "layout_deform_min_roll": 2.0,
+  "layout_deform_min_shear": 2.0,
+  "layout_deform_min_keystone": 2.0,
   "use_chart_recognition": false,
   "use_seal_recognition": false,
   "format_block_content": false,
   "merge_layout_blocks": true,
+  "use_doc_postprocess": null,
+  "doc_postprocess_models_dir": null,
+  "doc_postprocess_device": "cpu",
   "markdown_ignore_labels": [
     "number",
     "footnote",
@@ -20,9 +28,9 @@
   "SubModules": {
     "LayoutDetection": {
       "module_name": "layout_detection",
-      "model_name": "PP-DocLayoutV3",
+      "model_name": "PP-DocLayoutV4",
       "model_dir": null,
-      "batch_size": 8,
+      "batch_size": 4,
       "threshold": 0.3,
       "layout_nms": true,
       "layout_unclip_ratio": [
@@ -59,7 +67,7 @@
     },
     "VLRecognition": {
       "module_name": "vl_recognition",
-      "model_name": "PaddleOCR-VL-1.6-0.9B",
+      "model_name": "PaddleOCR-VL-1.8-0.9B",
       "model_dir": null,
       "batch_size": -1,
       "genai_config": {

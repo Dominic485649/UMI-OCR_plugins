@@ -78,6 +78,8 @@ class LocalPredictor:
                     "messages":[{"role":"user","content":[
                         {"type":"image_url","image_url":{"url":image}},
                         {"type":"text","text":item["query"]}]}]}
+            if options.get("repetition_penalty") is not None:
+                body.update(repeat_penalty=options["repetition_penalty"], repeat_last_n=128)
             client = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.remaining())
             try:
                 client.request("POST","/v1/chat/completions",json.dumps(body),{"Content-Type":"application/json"})

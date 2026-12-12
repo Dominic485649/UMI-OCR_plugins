@@ -21,7 +21,7 @@ WORKER = 'UmiOCR-WindowsMLWorker.exe'
 NATIVE_FILES = {WORKER, 'DirectML.dll', 'onnxruntime.dll', 'Microsoft.Windows.AI.MachineLearning.dll'}
 ARCHIVE_FILES = set()
 SINGLE_FILES = ARCHIVE_FILES | {'.runtime-archive-candidate.json'}
-RUN_DIRS = ('vendor', 'doc_core', 'models', 'vision', 'resources/llama.cpp', NATIVE_DIR)
+RUN_DIRS = ('vendor', 'doc_core', 'models', 'vision', 'resources/llama.cpp', 'resources/doc-postprocess', NATIVE_DIR)
 MAX_BYTES = 3 * 1024**3
 MAX_FILES = 36_000
 
