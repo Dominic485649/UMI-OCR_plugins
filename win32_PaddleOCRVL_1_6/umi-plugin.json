@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "win32_PaddleOCRVL_1_6",
   "name": "PaddleOCR-VL 1.8",
-  "version": "3.2.4",
+  "version": "3.2.5",
   "host_api": ">=2.11,<3.0",
   "platform": [
     "win32"
@@ -279,6 +279,10 @@
             "advanced": true,
             "toolTip": "每次识别一张插图中的文字时的输出上限，实际值还受文档最大输出 token 限制。"
           },
+          "maxPages": {"title": "最多解析页数", "default": 2000, "min": 1, "max": 2147483647, "isInt": true, "advanced": true},
+          "maxAssetMiB": {"title": "插图总体积上限 (MiB)", "default": 1024, "min": 1, "max": 2147483647, "isInt": true, "advanced": true},
+          "maxAssets": {"title": "最多插图数量（0 表示不限）", "default": 5000, "min": 0, "max": 2147483647, "isInt": true, "advanced": true},
+          "taskTimeoutSeconds": {"title": "文档任务时限（秒）", "default": 3600, "min": 1, "max": 2147483647, "isInt": true, "advanced": true},
           "mergeTables": {
             "title": "合并跨页表格",
             "default": true

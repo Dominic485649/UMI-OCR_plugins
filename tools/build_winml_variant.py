@@ -19,7 +19,7 @@ REL = Path('UmiOCR-data/plugins') / PLUGIN
 WINML_REL = Path('UmiOCR-data/plugins/win32_PaddleOCRv6_WinML')
 VERSION = '3.2.0'
 CODE = {'__init__.py', 'api.py', 'asset_paths.py', 'budgets.py', 'checks.py', 'cuda_runtime_check.py', 'document_export.py',
-        'health.py', 'i18n.csv', 'ocr_api.py', 'page.py', 'runtime.py', 'runtime_archive_bootstrap.py',
+        'health.py', 'i18n.csv', 'ocr_api.py', 'page.py', 'process_log.py', 'runtime.py', 'runtime_archive_bootstrap.py',
         'service.py', 'StructuredDocument.qml', 'winml_engine.py', 'winml_job.py', 'winml_layout.py',
         'winml_runtime.py', 'worker.py'}
 

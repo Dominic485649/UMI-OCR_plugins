@@ -6,7 +6,7 @@ from collections import deque
 import os
 import re
 import subprocess
-import tempfile
+from .process_log import ProcessLog
 import threading
 import time
 from pathlib import Path
@@ -14,14 +14,7 @@ from pathlib import Path
 from . import checks
 from .checks import CheckError, tr
 
-LOG_PREFIX = "umi-paddlevl-server-"
 LOG_TAIL_BYTES = 4000
-
-
-def logRoot():
-    root = Path.cwd() / "logs"
-    root.mkdir(exist_ok=True)
-    return root
 
 
 def tempRoot():
@@ -41,7 +34,7 @@ class RuntimeService:
         self._lock = threading.RLock()
         self._leaseCondition = threading.Condition(self._lock)
         self._process = None
-        self._logFile = self._logPath = None
+        self._capture = None
         self._command = []
         self._config = {}
         self._effective = {}
@@ -75,28 +68,19 @@ class RuntimeService:
                 "state": self._state, "pid": process.pid if process and process.poll() is None else 0,
                 "external": False, "activeLeases": len(self._leases), "waitingRequests": len(self._leaseQueue),
                 "idleSeconds": round(0 if self._lastUsedAt is None else max(0, time.monotonic() - self._lastUsedAt), 3),
-                "error": self._error, "logPath": str(self._logPath or ""), "command": list(self._command),
+                "error": self._error, "command": list(self._command),
                 "runtimeIdentity": self._runtimeIdentity, "effective": self._effective,
             }
 
     def get_execution_info(self):
         with self._lock:
             info = {"device": tr('设备未确认'), "model": "PaddleOCR-VL 1.8", "engine": "llama.cpp"}
-            if not self._isOwnedRunning() or not self._logPath:
+            if not self._isOwnedRunning():
                 return info
             if self._effective:
                 info["model"] += tr(" · 上下文 {context} · 输出 {output} · Batch {batch}", **self._effective)
-            try:
-                with open(self._logPath, "r", encoding="utf-8", errors="replace") as stream:
-                    startup = stream.read(262144)
-                layers = re.search(r"offloaded (\d+)/(\d+) layers to GPU", startup)
-                vision = re.search(r"using (\S+) backend", startup)
-                if layers and vision:
-                    count, total = map(int, layers.groups())
-                    vision_gpu = "CPU" not in vision.group(1).upper()
-                    info["device"] = "GPU" if count == total and vision_gpu else "CPU" if count == 0 and not vision_gpu else "GPU+CPU"
-            except OSError:
-                pass
+            if self._capture is not None:
+                info["device"] = self._capture.device() or info["device"]
             return info
 
     def status(self):
@@ -197,9 +181,8 @@ class RuntimeService:
                 command, _, _, self._flags, warnings = self.buildCommand(merged)
                 self._command, self._fingerprint = list(command), fingerprint
                 self._closeLog()
-                self._logFile = tempfile.NamedTemporaryFile(prefix=LOG_PREFIX, suffix=".log", dir=logRoot(), delete=False)
-                self._logPath = Path(self._logFile.name)
                 self._process = self._spawn(command)
+                self._capture = ProcessLog("llama", self._process, self._process.stdout)
                 self._state, self._error = "starting", ""
                 result = self._waitReady(base_url, timeout, cancel)
                 if warnings:
@@ -338,7 +321,7 @@ class RuntimeService:
     def _spawn(self, command):
         # 直接执行固定 EXE；不再引入 PATH 中的 shell 或外部程序作为回退。
         return subprocess.Popen(command, cwd=os.path.dirname(command[0]), stdin=subprocess.DEVNULL,
-                                stdout=self._logFile, stderr=subprocess.STDOUT, shell=False,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=False,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
 
     def _stopOwnedLocked(self):
@@ -346,6 +329,8 @@ class RuntimeService:
             return self._busy()
         process = self._process
         if process and process.poll() is None:
+            if self._capture:
+                self._capture.expected.set()
             process.terminate()
             try:
                 process.wait(timeout=10)
@@ -368,20 +353,16 @@ class RuntimeService:
         return (checks.bundledRuntimeStamp(),) + tuple((key, str(argd.get(key, ""))) for key in keys)
 
     def _closeLog(self):
-        if self._logFile:
-            self._logFile.close()
-            self._logFile = None
+        capture, self._capture = self._capture, None
+        if capture is not None:
+            capture.finish()
 
     def _logTail(self):
+        capture = self._capture
         self._closeLog()
-        if not self._logPath or not self._logPath.is_file():
+        if not capture:
             return tr('(没有捕获到服务端日志)')
-        try:
-            with self._logPath.open("rb") as stream:
-                stream.seek(max(0, self._logPath.stat().st_size - LOG_TAIL_BYTES))
-                return self._redactLog(stream.read().decode("utf-8", errors="replace"))
-        except OSError as exc:
-            return str(exc)
+        return self._redactLog("\n".join(capture.tail)[-LOG_TAIL_BYTES:])
 
     @staticmethod
     def _redactLog(text):

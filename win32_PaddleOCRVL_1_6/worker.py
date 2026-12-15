@@ -120,19 +120,26 @@ _asset_output_root = None
 _asset_output_bytes = 0
 _asset_output_count = 0
 _asset_budget_exhausted = False
+_asset_max_bytes = asset_paths.MAX_JOB_BYTES
+_asset_max_count = asset_paths.MAX_ASSETS
 
 def _remaining():
     return budgets.remaining(_task_deadline, _request_timeout)
 
 
-def _begin_task(request, default):
+def _begin_task(request, default, *, maximum=None):
     global _task_deadline, _request_timeout, _asset_output_root, _asset_output_bytes, _asset_output_count, _asset_budget_exhausted
+    global _asset_max_bytes, _asset_max_count
+    options = request.get("options") or {}
+    _asset_max_bytes = options.get("maxAssetMiB", 1024) * 1024**2
+    _asset_max_count = options.get("maxAssets", asset_paths.MAX_ASSETS)
     _asset_output_root = asset_paths.output_root(request["assetOutputRoot"]) if request.get("assetOutputRoot") else None
-    _asset_output_bytes, _asset_output_count = asset_paths.inventory(_asset_output_root) if _asset_output_root is not None else (0, 0)
+    _asset_output_bytes, _asset_output_count = asset_paths.inventory(_asset_output_root, _asset_max_bytes, _asset_max_count) if _asset_output_root is not None else (0, 0)
     _asset_budget_exhausted = False
     _generation_signals.clear()
     seconds = request.get("taskTimeoutSeconds", default)
-    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or not 0 < seconds <= default:
+    upper = maximum or default
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or not 0 < seconds <= upper:
         raise ValueError(tr('INVALID_CONFIGURATION：任务总预算无效'))
     _task_deadline = time.monotonic() + seconds
     deadline = request.get("deadlineMonotonic")
@@ -973,17 +980,26 @@ def _safe_asset_name(name, fallback):
     value = re.sub(r"[^0-9A-Za-z._-]+", "_", value).strip("._")
     if not value:
         value = fallback
-    # _materialize_assets always encodes a PNG.  Do not retain an upstream
-    # .jpg/.webp suffix for those bytes: exported Markdown consumers use the
-    # extension as the MIME hint.
-    return str(Path(value).with_suffix(".png"))
+    return str(Path(value).with_suffix(".jpg"))
+
+
+def _without_missing_assets(text, images):
+    # Preserve captions and ordinary text when an illustration could not be exported.
+    if not isinstance(images, dict):
+        return text
+    for ref in images:
+        if isinstance(ref, str) and ref and ref in text:
+            pattern = re.escape(ref)
+            text = re.sub(r"!\[([^\]]*)\]\(" + pattern + r"\)", r"\1", text)
+            text = re.sub(r"""<img\b[^>]*\bsrc=["']""" + pattern + r"""["'][^>]*>""", "", text, flags=re.I)
+    return text
 
 
 def _materialize_assets(markdown, images, source_stem):
     """物化前后都约束 HTTP job 预算，编码期间也不允许超限临时文件。"""
     global _asset_output_bytes, _asset_output_count, _asset_budget_exhausted
-    if not images:
-        return markdown, [], []
+    if not images or _asset_budget_exhausted:
+        return _without_missing_assets(markdown, images), [], []
     parent = asset_paths.output_root(_asset_output_root) if _asset_output_root is not None else _work_root()
     root = parent / f"{source_stem}_{uuid.uuid4().hex[:10]}_assets"
     root.mkdir(parents=True, exist_ok=True)
@@ -997,11 +1013,7 @@ def _materialize_assets(markdown, images, source_stem):
         else:
             image_obj = image
             source_name = key
-        save = getattr(image_obj, "save", None)
-        if not callable(save):
-            warnings.append(tr('图片资源 {index!s} 没有可保存的图像对象，已跳过资源导出。', index=index))
-            continue
-        name = _safe_asset_name(source_name, f"image_{len(records) + 1}.png")
+        name = _safe_asset_name(source_name, f"image_{len(records) + 1}.jpg")
         target = root / name
         number = 2
         while target.exists():
@@ -1009,29 +1021,23 @@ def _materialize_assets(markdown, images, source_stem):
             number += 1
         temporary = target.with_suffix(target.suffix + ".tmp")
         try:
-            if _asset_output_root is not None:
-                if _asset_output_count >= asset_paths.MAX_ASSETS or _asset_output_bytes >= asset_paths.MAX_JOB_BYTES:
-                    raise ValueError("ASSET_OUTPUT_BUDGET: job asset count/bytes exhausted")
-                limit = min(asset_paths.MAX_ASSET_BYTES, asset_paths.MAX_JOB_BYTES - _asset_output_bytes)
-                with temporary.open("wb") as stream:
-                    image_obj.save(asset_paths.LimitedWriter(stream, limit), format="PNG")
-                size = temporary.stat().st_size
-                if size > limit:
-                    raise ValueError("ASSET_OUTPUT_BUDGET: encoded image exceeds budget")
-                _asset_output_bytes += size
-                _asset_output_count += 1
-            else:
-                image_obj.save(temporary, format="PNG")
+            if _asset_max_count and _asset_output_count >= _asset_max_count:
+                raise ValueError(f"ASSET_COUNT_LIMIT: {_asset_output_count + 1} > {_asset_max_count}")
+            encoded = asset_paths.encode_illustration(image_obj)
+            size = len(encoded)
+            if _asset_output_bytes + size > _asset_max_bytes:
+                raise ValueError(f"ASSET_SIZE_LIMIT: {_asset_output_bytes + size} > {_asset_max_bytes} bytes")
+            with temporary.open("xb") as stream:
+                stream.write(encoded)
             os.replace(temporary, target)
+            _asset_output_bytes += size
+            _asset_output_count += 1
         except Exception as exc:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                pass
+            temporary.unlink(missing_ok=True)
             warnings.append(tr("保存图片资源 {name} 失败：{error}。", name=source_name, error=str(exc)))
-            if _asset_output_root is not None:
+            # Still recognize the text of later pages if an illustration cannot be saved.
+            if str(exc).startswith(("ASSET_COUNT_LIMIT:", "ASSET_SIZE_LIMIT:", "JPEGLI_UNAVAILABLE:")):
                 _asset_budget_exhausted = True
-                warnings.append(tr("任务图片资源达到单图 16 MiB、累计 128 MiB 或 500 个资源的预算，已停止后续处理并保留已完成结果。"))
                 break
             continue
         uri = target.resolve().as_uri()
@@ -1044,12 +1050,15 @@ def _materialize_assets(markdown, images, source_stem):
             "uri": uri,
             "source": source_text,
         })
+    if warnings:
+        markdown = _without_missing_assets(markdown, images)
     return markdown, records, warnings
 
 
 def _document_page(source, options, original_page):
     _partial_failures.clear()
     _remaining()
+    print(f"document page={original_page} stage=layout remaining={_task_deadline-time.monotonic():.2f}", file=sys.stderr)
     _progress(tr('检测版面与裁剪区域'))
     pages = list(_engine.predict(
         str(source), preprocess_options=options, use_layout_detection=True,
@@ -1189,7 +1198,7 @@ def _document_page(source, options, original_page):
             if source_ref and source_ref in text:
                 page_assets.append(dict(asset))
             text = text.replace(asset["source"], asset["uri"])
-        page["markdown"] = text
+        page["markdown"] = _without_missing_assets(text, markdown_images) if asset_warnings or _asset_budget_exhausted else text
         page["resources"] = page_assets
 
     text_separator = "\n\n" if concatenate_pages else "\n\n\f\n\n"
@@ -1258,7 +1267,9 @@ def _combine_document(source, results, failed_pages, total):
     for page in pages:
         page["resources"] = [dict(by_path.get(asset.get("path"), asset)) for asset in page.get("resources", [])]
     if failed_pages:
-        warnings.append(tr("文档仅部分完成：部分页面失败或总执行预算已用尽，请缩小页范围后重试。"))
+        first = failed_pages[0]
+        warnings.append(tr("第 {page} 页未完成：{error}（共 {count} 页未完成）。",
+                           page=first["page"], error=first["error"], count=len(failed_pages)))
     text = "\n\n".join(page.get("text", "") for page in pages if page.get("text"))
     markdown = "\n\n".join(page.get("markdown", "") for page in pages if page.get("markdown"))
     partial = bool(failed_pages or partial_blocks or warnings)
@@ -1314,6 +1325,8 @@ def _restructure_completed(results, options, image_refs=None):
                 if reference not in aliases:
                     aliases.append(reference)
                 markdown = markdown.replace(reference, asset["uri"])
+            elif _asset_budget_exhausted and not candidates:
+                markdown = _without_missing_assets(markdown, {reference: None})
             elif options.get("exportAssets", True) and reference in markdown:
                 warnings.append(tr('第 {page} 页重组后的图片资源无法唯一关联：{reference}', page=record["page"], reference=reference))
         aliases = {}
@@ -1347,38 +1360,51 @@ def _restructure_completed(results, options, image_refs=None):
 def _document(request):
     if _engine is None or _mode != "document":
         raise RuntimeError("Document worker engine is not initialized")
-    _begin_task(request, 1800)
+    _begin_task(request, 3600, maximum=2147483647)
     source = Path(str(request["path"])).expanduser().resolve()
     original_source = Path(str(request.get("originalPath") or source))
     options = dict(request.get("options") or {})
     image_refs = {}
     results, failures, selection = [], [], []
+    processed_pixels = 0
     with tempfile.TemporaryDirectory(prefix="document-pages-", dir=_work_root()) as temporary:
         with budgets.document_pages(source, options.get("pageRange"), temporary, _task_deadline,
+                                    max_pages=options.get("maxPages", budgets.MAX_DOCUMENT_PAGES),
+                                    max_bytes=request.get("documentInputBytes", budgets.MAX_DOCUMENT_FILE_BYTES),
                                     prepared=bool(request.get("preparedInput")),
                                     retain_pages=bool(options.get("mergeTables", True) and options.get("relevelTitles", True))) as (selection, inputs):
             iterator = iter(inputs)
             try:
                 for number in selection:
+                    page_started = time.monotonic()
                     try:
                         _remaining()
                         rendered_number, page_source = next(iterator)
                         if rendered_number != number:
                             raise ValueError(tr('INVALID_MODEL_OUTPUT：页号与渲染输入不一致'))
                     except Exception as exc:
+                        print(f"ERROR: document render page={number} skippedThrough={selection[-1]} cause={exc}", file=sys.stderr)
                         failures.extend({"page": p, "error": str(exc)[:500]} for p in selection[selection.index(number):])
                         break
                     try:
+                        if isinstance(page_source, Exception):
+                            raise page_source
                         result = _document_page(page_source, options, number)
                         image_refs[number] = result.pop("_imageRefs", {})
                         result.setdefault("metadata", {}).update(source=str(original_source), sourceStem=original_source.stem)
                         results.append(result)
+                        records = (result.get("data") or {}).get("pages", [])
+                        record = records[0] if records else {}
+                        width, height = record.get("width", 0), record.get("height", 0)
+                        if isinstance(width, (int, float)) and isinstance(height, (int, float)):
+                            processed_pixels += width * height
+                        print(f"document page={number} size={width}x{height} cumulativePixels={processed_pixels} "
+                              f"seconds={time.monotonic()-page_started:.2f} assetCount={_asset_output_count} "
+                              f"assetBytes={_asset_output_bytes} remaining={_task_deadline-time.monotonic():.2f}", file=sys.stderr)
                         _progress(tr('页面解析完成'), page=number, completedPages=len(results), totalPages=len(selection),
                             result=result, warnings=result.get("warnings", []), failed=False)
-                        if _asset_budget_exhausted:
-                            failures.extend({"page": p, "error": "ASSET_OUTPUT_BUDGET"} for p in selection[selection.index(number) + 1:])
-                            break
                     except Exception as exc:
+                        print(f"ERROR: document page={number} stage={'render' if isinstance(page_source, Exception) else 'parse'} cause={exc}", file=sys.stderr)
                         failure = {"page": number, "error": str(exc)[:500]}
                         failures.append(failure)
                         _progress(tr('页面解析失败'), page=number, completedPages=len(results), totalPages=len(selection),
@@ -1406,7 +1432,7 @@ def _document(request):
     final["metadata"]["concatenatePages"] = bool(options.get("concatenatePages", True))
     if _asset_output_root is not None:
         final["metadata"]["assetBudget"] = {"bytes": _asset_output_bytes, "count": _asset_output_count,
-            "maxBytes": asset_paths.MAX_JOB_BYTES, "maxAssetBytes": asset_paths.MAX_ASSET_BYTES, "maxAssets": asset_paths.MAX_ASSETS}
+            "maxBytes": _asset_max_bytes, "maxAssets": _asset_max_count, "exhausted": _asset_budget_exhausted}
     if not options.get("concatenatePages", True):
         final["text"] = "\n\n\f\n\n".join(page["text"] for page in final["data"]["pages"] if page["text"])
         final["markdown"] = "\n\n".join("<!-- page %s -->\n%s" % (page["page"], page["markdown"]) for page in final["data"]["pages"] if page["markdown"])
@@ -1502,8 +1528,8 @@ def main():
             payload = {"ok": False, "error": tr(message), "errorType": getattr(exc, "error_type", None) or _error_type(message)}
             if isinstance(getattr(exc, "details", None), dict):
                 payload["details"] = exc.details
-                import traceback
-                traceback.print_exc(file=sys.stderr)
+            import traceback
+            traceback.print_exc(file=sys.stderr)
             _reply(payload)
 
 

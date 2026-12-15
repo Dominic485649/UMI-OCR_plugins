@@ -114,6 +114,8 @@ class Api:
         self._cancelled.set()
         process = self._worker.process
         if process is not None and process.poll() is None:
+            if self._worker.capture:
+                self._worker.capture.expected.set()
             process.terminate()
             self._worker.responses.put({"ok": False, "error": checks.tr("任务已取消。"), "errorType": "CANCELLED"})
 

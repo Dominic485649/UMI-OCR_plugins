@@ -47,9 +47,10 @@ class StructuredDocumentPage:
     def initPlugin(self):
         try:
             from py_src.document.image_input import prepared_document_input
+            from py_src.utils.image_formats import check_document_frame
             manifest = checks.loadManifest()
         except ImportError:
-            return checks.fail(tr('此版 PaddleVL 需要 Umi-OCR 3.1.2 或更新版本，请同时更新本体。'))
+            return checks.fail(tr('此版 PaddleVL 需要 Umi-OCR 3.2.4 或更新版本，请同时更新本体。'))
         except Exception as exc:
             return checks.fail(tr('读取插件清单失败：{error}。插件目录可能不完整，请重新解压归档。', error=exc))
         return checks.ok(

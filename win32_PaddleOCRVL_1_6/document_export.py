@@ -14,8 +14,10 @@ if __name__ == "__main__":
     # The portable interpreter runs with an isolated search path.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from win32_PaddleOCRVL_1_6.checks import tr
+    from win32_PaddleOCRVL_1_6.asset_paths import encode_illustration
 else:
     from .checks import tr
+    from .asset_paths import encode_illustration
 
 
 class _TableRows(HTMLParser):
@@ -174,7 +176,7 @@ def _layout(item, rect, font, source_page=None):
                     yield region, text, list(_fit_text(font, text, region, centered)), False
 
 
-def _put_picture(page, box, source_page, frame):
+def _put_picture(page, box, source_page, frame, *, background=False):
     if source_page is not None:
         import pymupdf as fitz
         # OCR boxes and pixmap clips both use displayed coordinates, including rotation.
@@ -182,15 +184,21 @@ def _put_picture(page, box, source_page, frame):
         scale = min(300 / 72, 6000 / max(box.width, box.height),
                     (16_000_000 / (box.width * box.height)) ** 0.5)
         pixels = source_page.get_pixmap(clip=box, matrix=fitz.Matrix(scale, scale), alpha=False)
-        page.insert_image(box, pixmap=pixels, keep_proportion=False)
+        from PIL import Image
+        with Image.frombytes("RGB", (pixels.width, pixels.height), pixels.samples) as image:
+            page.insert_image(box, stream=encode_illustration(image), keep_proportion=False)
     else:
         sx, sy = frame.width / page.rect.width, frame.height / page.rect.height
         bounds = (max(0, floor(box.x0 * sx)), max(0, floor(box.y0 * sy)),
                   min(frame.width, ceil(box.x1 * sx)), min(frame.height, ceil(box.y1 * sy)))
         with ExitStack() as stack, BytesIO() as buffer:
             crop = frame if box == page.rect else stack.enter_context(frame.crop(bounds))
-            crop.save(buffer, format="PNG", compress_level=1)
-            page.insert_image(box, stream=buffer.getvalue(), keep_proportion=False)
+            if background:
+                crop.save(buffer, format="PNG", compress_level=1)
+                encoded = buffer.getvalue()
+            else:
+                encoded = encode_illustration(crop)
+            page.insert_image(box, stream=encoded, keep_proportion=False)
 
 
 def _put_text(page, layout, font, layered, native, pictures):
@@ -267,7 +275,7 @@ def write_pdfs(paths, source, pages):
                     else:
                         page = output.new_page(width=width, height=height)
                         for box in ([page.rect] if layered else pictures):
-                            _put_picture(page, box, source_page, frame)
+                            _put_picture(page, box, source_page, frame, background=layered)
                     _put_text(page, layout, font, layered, native, pictures)
         for name, output in outputs.items():
             output.subset_fonts()

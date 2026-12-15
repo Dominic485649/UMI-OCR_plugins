@@ -3,17 +3,18 @@ import os
 from pathlib import Path
 import stat
 
-MAX_ASSET_BYTES = 16 * 1024 * 1024
-MAX_JOB_BYTES = 128 * 1024 * 1024
-MAX_ASSETS = 500
+try:
+    from .checks import tr
+except ImportError:
+    from checks import tr
+
+MAX_JOB_BYTES = 1024 ** 3
+MAX_ASSETS = 5000
 
 
-def inventory(root):
-    count, total, directories = 0, 0, 0
+def inventory(root, max_bytes=MAX_JOB_BYTES, max_assets=MAX_ASSETS):
+    count = total = 0
     for current, dirs, files in os.walk(root, followlinks=False):
-        directories += len(dirs)
-        if directories > MAX_ASSETS * 2:
-            raise ValueError("ASSET_OUTPUT_BUDGET: too many asset directories")
         for name in dirs + files:
             item = Path(current) / name
             info = item.lstat()
@@ -23,23 +24,25 @@ def inventory(root):
             size = (Path(current) / name).stat().st_size
             count += 1
             total += size
-            if count > MAX_ASSETS or total > MAX_JOB_BYTES or size > MAX_ASSET_BYTES:
+            if (max_assets and count > max_assets) or total > max_bytes:
                 raise ValueError("ASSET_OUTPUT_BUDGET: existing job assets exceed budget")
     return total, count
 
 
-class LimitedWriter:
-    """禁止编码器通过 fileno 绕开 Python 写入上限；超限前停止写入。"""
-    def __init__(self, stream, limit):
-        self.stream, self.limit = stream, limit
-    def write(self, data):
-        if self.stream.tell() + len(data) > self.limit:
-            raise ValueError("ASSET_OUTPUT_BUDGET: encoded image exceeds remaining job or 16 MiB limit")
-        return self.stream.write(data)
-    def fileno(self):
-        raise OSError("bounded image output has no direct file descriptor")
-    def __getattr__(self, name):
-        return getattr(self.stream, name)
+def encode_illustration(image):
+    """Only the final exported illustration is lossy. Never substitute a different encoder."""
+    import imagecodecs
+    import numpy as np
+    from PIL import Image
+    if not imagecodecs.JPEGLI.available:
+        raise RuntimeError(tr("JPEGLI_UNAVAILABLE: 请更新 Umi-OCR 本体以启用 JPEGli 插图导出。"))
+    if "A" in image.getbands() or "transparency" in image.info:
+        rgba = image.convert("RGBA")
+        image = Image.new("RGB", rgba.size, "white")
+        image.paste(rgba, mask=rgba.getchannel("A"))
+    elif image.mode != "RGB":
+        image = image.convert("RGB")
+    return imagecodecs.jpegli_encode(np.asarray(image), level=95)
 
 
 def output_root(value):

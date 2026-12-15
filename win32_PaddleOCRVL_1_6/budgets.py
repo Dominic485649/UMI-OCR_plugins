@@ -8,14 +8,13 @@ import time
 from pathlib import Path
 
 MAX_FILE_BYTES = 64 * 1024 * 1024
-MAX_DOCUMENT_FILE_BYTES = 1024 ** 3
+MAX_DOCUMENT_FILE_BYTES = 2 * 1024 ** 3
 MAX_PREPARED_BYTES = 128 * 1024 * 1024
 MAX_IMAGE_PIXELS = 32_000_000
 MAX_IMAGE_SIDE = 32_000
 MAX_TILES = 32
 MAX_TILE_CALLS = 64
-MAX_DOCUMENT_PAGES = 500
-MAX_DOCUMENT_PIXELS = 160_000_000
+MAX_DOCUMENT_PAGES = 2000
 TILE_PIXELS = 1_605_632
 TILE_SIDE = 2048
 TILE_OVERLAP = 128
@@ -43,9 +42,11 @@ def check_file(source, max_bytes=MAX_FILE_BYTES):
     size = Path(source).stat().st_size
     if size <= 0 or size > max_bytes:
         if max_bytes == MAX_DOCUMENT_FILE_BYTES:
-            raise BudgetError(tr('INPUT_FILE_BUDGET：文档须为非空且不超过 1 GiB，请拆分或另存后重试。'))
+            raise BudgetError(tr('INPUT_FILE_BUDGET：文档须为非空且不超过 2 GiB，请拆分或另存后重试。'))
         if max_bytes == MAX_PREPARED_BYTES:
             raise BudgetError(tr('INPUT_FILE_BUDGET：规范化图片须为非空且不超过 128 MiB。'))
+        if max_bytes != MAX_FILE_BYTES:
+            raise BudgetError(f"INPUT_FILE_BUDGET: input must be 1..{max_bytes} bytes")
         raise BudgetError(tr('INPUT_FILE_BUDGET：输入文件须为非空且不超过 64 MiB，请拆分或另存后重试。'))
 
 
@@ -119,7 +120,7 @@ def page_bounds(value):
     return start, end
 
 
-def selected_pages(page_range, count):
+def selected_pages(page_range, count, max_pages=MAX_DOCUMENT_PAGES):
     if count < 1:
         return []
     first, last = page_bounds(page_range)
@@ -127,76 +128,67 @@ def selected_pages(page_range, count):
     end = count if last == "max" else min(last, count)
     if start > end:
         raise BudgetError(tr('INVALID_PAGE_RANGE：页范围超出文档，请检查原始页号。'))
-    if end - start + 1 > MAX_DOCUMENT_PAGES:
-        raise BudgetError(tr('DOCUMENT_PAGE_BUDGET：每个任务最多处理 500 页，请缩小页范围。'))
+    if end - start + 1 > max_pages:
+        raise BudgetError(tr('DOCUMENT_PAGE_BUDGET：每个任务最多处理 {pages} 页，请缩小页范围。', pages=max_pages))
     return list(range(start, end + 1))
 
 
 @contextlib.contextmanager
-def document_pages(source, page_range, temp_dir, deadline, prepared=False, retain_pages=False):
-    """Render only selected pages in the worker, bounded before allocation."""
-    from PIL import Image
+def document_pages(source, page_range, temp_dir, deadline, prepared=False, retain_pages=False,
+                   max_pages=MAX_DOCUMENT_PAGES, max_bytes=MAX_DOCUMENT_FILE_BYTES):
+    """Decode one selected page at a time. A damaged page need not end the iterator."""
+    from PIL import Image, ImageOps
+    from py_src.utils.image_formats import check_document_frame
+
     source, temp_dir = Path(source), Path(temp_dir)
-    check_file(source, MAX_PREPARED_BYTES if prepared else MAX_DOCUMENT_FILE_BYTES)
-    if source.suffix.lower() == ".pdf":
-        import pymupdf
-        with pymupdf.open(source) as doc:
+    if not prepared:
+        check_file(source, max_bytes)
+    elif source.stat().st_size <= 0:
+        raise BudgetError("INPUT_FILE_BUDGET: empty normalized document")
+
+    with contextlib.ExitStack() as stack:
+        if source.suffix.lower() == ".pdf":
+            import pymupdf
+            doc = stack.enter_context(pymupdf.open(source))
             if doc.needs_pass:
                 raise BudgetError(tr("请先解锁 PDF。"))
-            selection = selected_pages(page_range, len(doc))
-            def iterate():
-                total_pixels = 0
-                for number in selection:
+            selection = selected_pages(page_range, len(doc), max_pages)
+
+            def render(number, target):
+                page = doc[number - 1]
+                rect = page.rect
+                check_document_frame(math.ceil(rect.width * 2), math.ceil(rect.height * 2))
+                page.get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False).save(str(target))
+        else:
+            image = stack.enter_context(Image.open(source))
+            selection = selected_pages(page_range, getattr(image, "n_frames", 1), max_pages)
+
+            def render(number, target):
+                image.seek(number - 1)
+                check_document_frame(*image.size)
+                with ImageOps.exif_transpose(image) as oriented:
+                    if oriented.mode == "RGB" and "transparency" not in oriented.info:
+                        oriented.save(target, format="PNG")
+                    else:
+                        with oriented.convert("RGBA") as rgba, Image.new("RGB", rgba.size, "white") as frame:
+                            frame.paste(rgba, mask=rgba.getchannel("A"))
+                            frame.save(target, format="PNG")
+
+        def iterate():
+            for number in selection:
+                remaining(deadline, 1)
+                target = temp_dir / f"page-{number}.png"
+                try:
+                    try:
+                        render(number, target)
+                    except Exception as exc:
+                        yield number, exc
+                        continue
                     remaining(deadline, 1)
-                    page = doc[number - 1]
-                    rect = page.rect
-                    width, height = math.ceil(rect.width * 2), math.ceil(rect.height * 2)
-                    check_size(width, height)
-                    total_pixels += width * height
-                    if total_pixels > MAX_DOCUMENT_PIXELS:
-                        raise BudgetError(tr('DOCUMENT_PIXEL_BUDGET：选中页超过累计渲染预算，请减少页数。'))
-                    target = temp_dir / ("page-%d.png" % number)
-                    try:
-                        page.get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False).save(str(target))
-                        remaining(deadline, 1)
-                        yield number, target
-                    finally:
-                        if not retain_pages:
-                            target.unlink(missing_ok=True)
-            with contextlib.closing(iterate()) as pages:
-                yield selection, pages
-    else:
-        with Image.open(source) as image:
-            check_size(*image.size)
-            selection = selected_pages(page_range, getattr(image, "n_frames", 1))
-            def iterate():
-                total_pixels = 0
-                for number in selection:
-                    remaining(deadline, 1)
-                    image.seek(number - 1)
-                    check_size(*image.size)
-                    total_pixels += image.width * image.height
-                    if total_pixels > MAX_DOCUMENT_PIXELS:
-                        raise BudgetError(tr('DOCUMENT_PIXEL_BUDGET：选中页超过累计解码预算，请减少页数。'))
-                    target = temp_dir / ("page-%d.png" % number)
-                    from PIL import ImageOps
-                    oriented = ImageOps.exif_transpose(image)
-                    rgba = oriented.convert("RGBA")
-                    background = Image.new("RGBA", rgba.size, "white")
-                    composited = Image.alpha_composite(background, rgba)
-                    frame = composited.convert("RGB")
-                    try:
-                        frame.save(target, format="PNG")
-                    finally:
-                        frame.close()
-                        composited.close()
-                        background.close()
-                        rgba.close()
-                        if oriented is not image:
-                            oriented.close()
-                    try:
-                        yield number, target
-                    finally:
-                        if not retain_pages:
-                            target.unlink(missing_ok=True)
-            yield selection, iterate()
+                    yield number, target
+                finally:
+                    if not retain_pages:
+                        target.unlink(missing_ok=True)
+
+        with contextlib.closing(iterate()) as pages:
+            yield selection, pages

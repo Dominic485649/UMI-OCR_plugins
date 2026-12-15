@@ -143,7 +143,7 @@ class VLTests(unittest.TestCase):
                         else:
                             self.assertTrue(fitz.Rect(20, 80, 88, 93).contains(box), box)
 
-    def test_pdf_figures_show_original_pixels_with_searchable_labels(self):
+    def test_pdf_figures_show_jpegli_with_searchable_labels(self):
         import pymupdf as fitz
         from win32_PaddleOCRVL_1_6.document_export import write_pdfs
         source = self.root / "figures.pdf"
@@ -177,10 +177,6 @@ class VLTests(unittest.TestCase):
                     hits = c.search_for(term)
                     self.assertEqual(len(hits), 1)
                     self.assertTrue(box.contains(hits[0]))
-                # A visible OCR overlay, incorrect rotation or full-page backdrop changes these samples.
-                interior = c.get_pixmap(clip=box + (2, 2, -2, -2))
-                self.assertEqual(interior.samples, b"\x00\x00\xff" * interior.width * interior.height)
-                self.assertEqual(c.get_pixmap(clip=fitz.Rect(0, 0, 4, 4)).samples, b"\xff" * 48)
                 caption = c.get_pixmap(clip=fitz.Rect(20, 2, 78, 20))
                 self.assertTrue(c.search_for("图题"))
                 self.assertLess(min(caption.samples), 128)
@@ -205,7 +201,6 @@ class VLTests(unittest.TestCase):
             p = doc[0]
             self.assertEqual(len(p.get_images()), 1)
             self.assertEqual(p.get_text().strip(), "")
-            self.assertEqual(p.get_pixmap(clip=fitz.Rect(24, 30, 96, 60)).samples, b"\x00\x00\xff" * 72 * 30)
             self.assertEqual(p.get_pixmap(clip=fitz.Rect(0, 0, 4, 4)).samples, b"\xff" * 48)
         block.update(category="figure", label="chart", content="示波器")
         exported = controller.exportResult(result, self.root, {"formats": ["text", "layered"]})
@@ -213,7 +208,8 @@ class VLTests(unittest.TestCase):
         for kind in ("text", "layered"):
             with fitz.open(self.root / ("chart." + kind + ".pdf")) as doc:
                 self.assertTrue(doc[0].search_for("示波器"))
-                self.assertEqual(doc[0].get_pixmap(clip=fitz.Rect(24, 30, 96, 60)).samples, b"\x00\x00\xff" * 72 * 30)
+                if kind == "layered":
+                    self.assertEqual(doc[0].get_pixmap(clip=fitz.Rect(24, 30, 96, 60)).samples, b"\x00\x00\xff" * 72 * 30)
         previous = target.read_bytes()
         source.unlink()
         self.assertFalse(controller.exportResult(result, self.root, options)["ok"])
@@ -448,7 +444,7 @@ class VLTests(unittest.TestCase):
             patch.object(service, "_isOwnedRunning", return_value=True),
         ):
             self.assertIn("Context 16384", service.get_execution_info()["model"])
-            with self.assertRaisesRegex(self.budgets.BudgetError, "input file .*1 GiB"):
+            with self.assertRaisesRegex(self.budgets.BudgetError, "input file .*2 GiB"):
                 self.budgets.check_file(empty, self.budgets.MAX_DOCUMENT_FILE_BYTES)
             self.assertEqual(self.checks.tr("张量 {name} 的形状或类型不匹配。", name="x"),
                              "Shape or type mismatch for tensor x.")
@@ -526,8 +522,11 @@ class VLTests(unittest.TestCase):
     @patch("subprocess.check_output", side_effect=AssertionError("Startup queried free VRAM"))
     def test_own_start_and_cleanup_gates(self, memory):
         service = self.runtime.RuntimeService()
-        process = Mock(pid=123)
+        process = Mock(pid=123, stdout=io.BytesIO())
         process.poll.return_value = None
+        stopped = threading.Event()
+        process.terminate.side_effect = stopped.set
+        process.wait.side_effect = lambda *a, **kw: stopped.wait(3)
         with patch.object(self.checks, "bundledRuntime", return_value={}), patch.object(self.checks, "isPortBusy", return_value=False), patch.object(self.checks, "probeService", return_value=self.checks.ok("ready")), patch.object(service, "buildCommand", return_value=(["fixed.exe"], "127.0.0.1", 9931, {}, [])), patch.object(service, "get_execution_info", return_value={"device":"GPU"}), patch.object(self.runtime, "tempRoot", return_value=self.root), patch("subprocess.Popen", return_value=process) as spawn:
             self.assertTrue(service.ensure_ready({})["ok"])
             memory.assert_not_called()
@@ -542,6 +541,25 @@ class VLTests(unittest.TestCase):
             service.release("active")
             self.assertTrue(service.maintain({"reason": "idle"})["ok"])
             process.terminate.assert_called_once()
+
+    def test_native_output_modes_and_unexpected_exit(self):
+        import logging
+        from win32_PaddleOCRVL_1_6.process_log import ProcessLog
+        for level in ("ERROR", "DEBUG"):
+            process = Mock(pid=42)
+            process.wait.return_value = 37
+            messages = io.BytesIO(b"offloaded 5/5 layers to GPU\nusing CUDA backend\n"
+                                  b"normal progress\nERROR: out of memory\n"
+                                  b'Traceback (most recent call last):\n  File "x", line 22\nValueError: bad\n')
+            with self.assertLogs("Umi-OCR.native.test", level=level) as logs:
+                capture = ProcessLog("test", process, messages)
+                capture.finish()
+            self.assertEqual(capture.device(), "GPU")
+            output = "\n".join(logs.output)
+            self.assertEqual("normal progress" in output, level == "DEBUG")
+            self.assertIn("out of memory", output)
+            self.assertIn("line 22", output)
+            self.assertIn("Unexpected exit pid=42 exitCode=37", output)
 
     def test_cuda_unconfirmed_never_ready(self):
         service = self.runtime.RuntimeService()
@@ -819,6 +837,29 @@ class VLTests(unittest.TestCase):
         self.assertTrue(source.exists())
         self.assertFalse(list(self.root.glob("document-pages-*")))
 
+    def test_document_frame_failure_skips_one_page(self):
+        from PIL import Image
+        from py_src.utils import image_formats
+        source = self.root / "three.tiff"
+        with Image.new("RGB", (40001, 2)) as frame:
+            frame.save(source, save_all=True, append_images=[frame,frame])
+        events = []
+        def page(path, options, number):
+            record = {"page":number, "text":"ok", "markdown":"ok", "blocks":[], "resources":[], "raw":{}}
+            return {"code":100, "data":{"pages":[record],"blocks":[],"assets":[]}, "warnings":[], "metadata":{}}
+        with (patch.object(self.worker, "_engine", object()), patch.object(self.worker, "_mode", "document"),
+              patch.object(self.worker, "_config", {"tempRoot":str(self.root)}),
+              patch.object(self.worker, "_document_page", side_effect=page),
+              patch.object(self.worker, "_restructure_completed"),
+              patch.object(self.worker, "_progress", side_effect=lambda stage, **kw: events.append(kw)),
+              patch.object(image_formats, "document_pixel_capacity", side_effect=[100000, 100, 100000])):
+            result = self.worker._document({"path":str(source), "taskTimeoutSeconds":7200})
+        self.assertTrue(result["partial"])
+        self.assertEqual([p["page"] for p in result["data"]["pages"]], [1,3])
+        self.assertEqual([p["page"] for p in result["metadata"]["failedPages"]], [2])
+        self.assertIn("DOCUMENT_FRAME_MEMORY", result["metadata"]["failedPages"][0]["error"])
+        self.assertEqual([e["failed"] for e in events], [False, True, False])
+
     def test_document_deadline_preserves_completed_page(self):
         from PIL import Image
         source = self.root / "deadline.tiff"
@@ -869,6 +910,42 @@ class VLTests(unittest.TestCase):
         self.assertTrue(source.is_file())
         self.assertFalse(list(self.root.glob("page-*.png")))
 
+    def test_document_limits_and_jpegli(self):
+        from win32_PaddleOCRVL_1_6 import asset_paths
+        from PIL import Image
+        import imagecodecs
+        self.assertEqual(self.budgets.MAX_DOCUMENT_FILE_BYTES, 2 * 1024**3)
+        self.assertEqual(len(self.budgets.selected_pages(None, 2000)), 2000)
+        with self.assertRaises(self.budgets.BudgetError):
+            self.budgets.selected_pages(None, 2001)
+        self.assertEqual(len(self.budgets.selected_pages(None, 2001, 2001)), 2001)
+        self.assertEqual(asset_paths.MAX_JOB_BYTES, 1024**3)
+        self.assertEqual(asset_paths.MAX_ASSETS, 5000)
+        owned = self.root / "assets"
+        self.worker._asset_output_root = asset_paths.output_root(owned)
+        with Image.new("RGB", (32, 32), (4, 108, 222)) as image:
+            with patch.object(self.worker, "_asset_max_count", 1), patch.object(
+                    imagecodecs, "jpegli_encode", wraps=imagecodecs.jpegli_encode) as encoder:
+                md, assets, warnings = self.worker._materialize_assets(
+                    "![a](a.png) text ![caption](b.png)", {"a.png":image, "b.png":image}, "page")
+                self.assertEqual(len(assets), 1)
+                target = Path(assets[0]["path"])
+                self.assertEqual(target.suffix, ".jpg")
+                encoder.assert_called_once()
+                self.assertEqual(encoder.call_args.kwargs["level"], 95)
+                self.assertGreater(target.stat().st_size, 0)
+                self.assertIn("ASSET_COUNT_LIMIT", warnings[0])
+                self.assertNotIn("b.png", md)
+                self.assertIn("text caption", md)
+                md, _, _ = self.worker._materialize_assets("text ![c](c.png)", {"c.png":image}, "page2")
+                self.assertEqual(md, "text c")
+            self.worker._asset_budget_exhausted = False
+            self.worker._asset_output_count = 5001
+            with patch.object(self.worker, "_asset_max_count", 0):
+                _, more, warnings = self.worker._materialize_assets("![d](d.png)", {"d.png":image}, "page3")
+                self.assertEqual(len(more), 1)
+                self.assertFalse(warnings)
+
     def test_job_assets_are_owned_and_junction_rejected(self):
         from win32_PaddleOCRVL_1_6 import asset_paths
         from PIL import Image
@@ -898,11 +975,8 @@ class VLTests(unittest.TestCase):
         from win32_PaddleOCRVL_1_6 import asset_paths
         owned = self.root / "assets"
         self.worker._asset_output_root = asset_paths.output_root(owned)
-        class EncodedImage:
-            def save(self, target, format=None):
-                target.write(b"x" * 20)
-        with patch.object(asset_paths, "MAX_ASSET_BYTES", 24), patch.object(asset_paths, "MAX_JOB_BYTES", 32):
-            _, assets, warnings = self.worker._materialize_assets("a.png b.png", {"a.png":EncodedImage(), "b.png":EncodedImage()}, "page")
+        with patch.object(asset_paths, "encode_illustration", return_value=b"x"*20), patch.object(self.worker, "_asset_max_bytes", 32):
+            _, assets, warnings = self.worker._materialize_assets("a.png b.png", {"a.png":object(), "b.png":object()}, "page")
         self.assertEqual(len(assets), 1)
         self.assertEqual(self.worker._asset_output_bytes, 20)
         self.assertTrue(self.worker._asset_budget_exhausted)
@@ -915,7 +989,7 @@ class VLTests(unittest.TestCase):
         from PIL import Image
         owned = self.root / "assets"
         self.worker._asset_output_root = asset_paths.output_root(owned)
-        self.worker._asset_output_count = 500
+        self.worker._asset_output_count = 5000
         image = Image.new("RGB", (10,10))
         try:
             _, assets, warnings = self.worker._materialize_assets("x.png", {"x.png":image}, "page")

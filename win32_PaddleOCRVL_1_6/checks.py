@@ -390,7 +390,7 @@ def resourceBudget(argd, local=True, *, default_output=None):
     return {"contextLength": context, "slots": slots, "perSlotContext": per_slot, "maxOutputTokens": output, "reservedInputTokens": reserve}
 
 
-def taskSeconds(argd, default=1800):
+def taskSeconds(argd, default=300):
     # 任务参数只能收紧预算；排队耗时由 acquire 单独约束。
     return timeoutSeconds(argd, "taskTimeoutSeconds", default, 1, default)
 
