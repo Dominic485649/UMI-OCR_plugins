@@ -59,6 +59,7 @@ class StructuredDocumentPage:
             pluginName=manifest.get("name", ""),
             version=manifest.get("version", ""),
             documentNameFilter=self._documentNameFilter(),
+            dryRegionOptions=checks.documentDryRegionOptions(),
         )
 
     def checkLayoutModel(self, path):

@@ -10,11 +10,13 @@ import traceback
 
 CHANGED = {"document.pageRange": "4:7", "document.maxOutputTokens": 768,
            "document.imageMaxOutputTokens": 2048,
+           "document.dryMultiplier": 0.4, "document.dryRegions": "",
            "document.layoutDeform": False, "document.recognizeCharts": False,
            "output.destination": "choose", "output.files.layered": True,
            "output.files.md": False, "output.files.json": False, "output.ignoreBlank": False}
 DEFAULT = {"document.pageRange": "1:max", "document.maxOutputTokens": 16384,
            "document.imageMaxOutputTokens": 4096,
+           "document.dryMultiplier": 0.8, "document.dryRegions": "content",
            "document.layoutDeform": True, "document.recognizeCharts": True,
            "output.destination": "sourceFolder", "output.files.layered": False,
            "output.files.md": True, "output.files.json": True, "output.ignoreBlank": True}
@@ -28,7 +30,9 @@ def run_process(folder, mode):
     import umi_about
     from py_src.utils import pre_configs
     from py_src.run import runQml
-    from PySide6.QtCore import QTimer, QSettings
+    from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QObject, QPointF, Qt, QTimer, QSettings
+    from PySide6.QtGui import QKeyEvent, QMouseEvent
+    from PySide6.QtQuick import QQuickItem
     from PySide6.QtQml import QQmlEngine, QQmlExpression
     from PySide6.QtWidgets import QApplication
 
@@ -66,7 +70,55 @@ def run_process(folder, mode):
             assert js("return c.originDict['document.imageMaxOutputTokens'].advanced;")
             expected = DEFAULT if phase == 0 else CHANGED
             assert {k:observed.get(k) for k in expected} == expected, observed
+            assert js("return c.originDict['document.dryMultiplier'].advanced && c.originDict['document.dryRegions'].advanced;")
+            assert js("return p.dryRegionOptions.length === 25;")
             if mode == "edit" and phase == 0:
+                assert js("c.ensurePanel(); c.advanced = true; const r=c.compDict['document.dryRegions'];"
+                          "return r.objectName === 'documentDryRegions' && r.selectedIds.join(',') === 'content';")
+                assert js("const r=c.compDict['document.dryRegions']; const b=r.children.find(x=>x.objectName==='documentDryRegionsButton');"
+                          "const e=c.compDict['output.destination'].children.find(x=>x.objectName==='configEditor');"
+                          "b.clicked(); return b.background.border.width === e.background.border.width && b.width === e.width;")
+                popup = root.findChild(QObject, 'documentDryRegionsPopup')
+                assert popup and popup.property('visible') and not popup.property('opened')
+
+                def until(condition):
+                    deadline = time.monotonic() + 2
+                    loop = QEventLoop()
+                    while not condition():
+                        assert time.monotonic() < deadline, '下拉框动画未结束'
+                        QTimer.singleShot(16, loop.quit)
+                        loop.exec()
+
+                until(lambda: popup.property('opened'))
+                expr = QQmlExpression(QQmlEngine.contextForObject(popup), popup,
+                    "(function(){const option=contentItem.itemAtIndex(0);"
+                    "return option.height === size_.line + size_.spacing"
+                    " && option.contentItem.children[1].font.pixelSize === size_.text"
+                    " && option.contentItem.children[0].width < size_.line;})()")
+                matches, _ = expr.evaluate()
+                assert not expr.hasError(), expr.error().toString()
+                assert matches
+                def press(key):
+                    for event in (QEvent.KeyPress, QEvent.KeyRelease):
+                        QCoreApplication.sendEvent(root, QKeyEvent(event, key, Qt.NoModifier))
+                press(Qt.Key_Space)
+                assert js("return c.getValue('document.dryRegions') === 'abstract,content';")
+                assert popup.property('visible')
+                row_expr = QQmlExpression(QQmlEngine.contextForObject(popup), popup, 'contentItem.itemAtIndex(0)')
+                row, _ = row_expr.evaluate()
+                assert isinstance(row, QQuickItem), row_expr.error().toString()
+                # 点击远离勾选框的行尾空白，确认整行都能切换。
+                point = row.mapToScene(QPointF(row.width() - 8, row.height() / 2))
+                screen = QPointF(root.mapToGlobal(point.toPoint()))
+                for event, buttons in ((QEvent.MouseButtonPress, Qt.LeftButton), (QEvent.MouseButtonRelease, Qt.NoButton)):
+                    QCoreApplication.sendEvent(root, QMouseEvent(event, point, screen, Qt.LeftButton, buttons, Qt.NoModifier))
+                assert js("return c.getValue('document.dryRegions') === 'content';")
+                assert popup.property('visible')
+                press(Qt.Key_Escape)
+                assert popup.property('visible') and not popup.property('opened')
+                until(lambda: not popup.property('visible'))
+                assert js("const r=c.compDict['document.dryRegions']; r.setChecked('content', false);"
+                          "return c.getValue('document.dryRegions') === '';")
                 js("for(const [k,v] of Object.entries("+json.dumps(CHANGED)+")) c.setValue(k,v,true);")
                 js("c.settingsReload();")
                 phase = 1

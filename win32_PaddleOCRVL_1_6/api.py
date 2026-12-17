@@ -332,6 +332,7 @@ class Api:
                             "assetOutputRoot": str(asset_root) if asset_root is not None else None,
                             "options": {
                                 **limits,
+                                **checks.documentDryOptions(self._argd),
                                 "layoutDeform": self._argd.get("layoutDeform", True), "docOrientation": self._argd.get("docOrientation", True), "undistort": self._argd.get("undistort", True), "maxOutputTokens": self._runtime.outputLimit(budget["maxOutputTokens"]),
                                 "pageRange": (msn or {}).get("pageRange", self._argd.get("pageRange")),
                                 "recognizeCharts": self._argd.get("recognizeCharts", True),
@@ -479,6 +480,7 @@ class Api:
     def _validateDocumentConfig(self, argd):
         checks.resourceBudget(argd, default_output=16384)
         checks.timeoutSeconds(argd, "imageMaxOutputTokens", checks.DEFAULT_IMAGE_OUTPUT_TOKENS, 256, 65536)
+        checks.documentDryOptions(argd)
         try:
             budgets.page_bounds(argd.get("pageRange"))
         except budgets.BudgetError as exc:

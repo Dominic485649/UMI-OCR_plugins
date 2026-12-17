@@ -59,6 +59,99 @@ class WindowsMlLayoutContract(unittest.TestCase):
             )
         self.assertEqual([call[2] for call in calls], [1280, 640, 640, 1280, 640, 640])
 
+    def test_contents_generation_guard_is_request_local(self):
+        from win32_PaddleOCRVL_1_6.doc_core import support
+        import numpy as np
+
+        predictor = support.LocalPredictor(9999, lambda: 1)
+        image = np.zeros((20, 20, 3), np.uint8)
+        with patch.object(support.http.client, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({
+                "choices": [{"finish_reason": "stop", "message": {"content": "Entry .... 42"}}],
+            }).encode()
+            for query, multiplier in (("OCR:", 0.8), ("OCR:", 0), ("Table Recognition:", 0.4), ("Spotting:", 0)):
+                result, = predictor.predict([{"image": image, "query": query}], dry_multiplier=multiplier)
+                self.assertEqual(result["result"], "Entry .... 42")
+            bodies = [json.loads(call.args[2]) for call in connection.return_value.request.call_args_list]
+        self.assertEqual(bodies[0]["dry_allowed_length"], 12)
+        self.assertEqual([body.get("dry_multiplier") for body in bodies], [0.8, None, 0.4, None])
+
+    def test_document_dry_settings_validate_and_cover_every_model_label(self):
+        self.assertEqual([option["id"] for option in checks.documentDryRegionOptions()], layout.LABELS)
+        self.assertEqual(checks.documentDryOptions({}), {"dryMultiplier": 0.8, "dryRegions": "content"})
+        self.assertEqual(checks.documentDryOptions({"dryMultiplier": 0, "dryRegions": ""}),
+                         {"dryMultiplier": 0.0, "dryRegions": ""})
+        self.assertEqual(checks.documentDryOptions({"dryMultiplier": 0.4, "dryRegions": "text, table,text"}),
+                         {"dryMultiplier": 0.4, "dryRegions": "table,text"})
+        for bad in ({"dryMultiplier": True}, {"dryMultiplier": float("nan")}, {"dryMultiplier": -1},
+                    {"dryMultiplier": 11}, {"dryRegions": ["content"]}, {"dryRegions": "unknown"}):
+            with self.subTest(bad=bad), self.assertRaises(checks.CheckError):
+                checks.documentDryOptions(bad)
+
+    def test_document_dry_sampling_is_selected_by_block_label(self):
+        from win32_PaddleOCRVL_1_6 import worker
+        from win32_PaddleOCRVL_1_6.doc_core.pipeline import _PaddleOCRVLPipeline
+
+        calls = []
+        def predict(payloads, **options):
+            calls.append((payloads[0]["query"], options.get("dry_multiplier")))
+            return [{"result": "text"}]
+
+        engine = SimpleNamespace(vl_rec_model=SimpleNamespace(predict=predict),
+                                 _paddleocr_vl_run_vl_recognition_batches=lambda *_: None)
+        worker._install_document_failure_isolation(engine)
+        labels = ["content", "text", "image", "table"]
+        prompts = ["OCR:", "OCR:", "OCR:", "Table Recognition:"]
+        # 同一像素组也可以有不同版面类别。
+        entries = [(0, j, object(), query, (1, 2), {}) for j, query in enumerate(prompts)]
+        _, _, _, grouped, _ = _PaddleOCRVLPipeline._paddleocr_vl_aggregate_vlm_batches(
+            None, [(0, [{"label": label} for label in labels], entries, False, set())]
+        )
+        for config, expected in (({}, [0.8, None, None, None]),
+                                 ({"dryMultiplier": 0.4, "dryRegions": "text,table"}, [None, 0.4, None, 0.4]),
+                                 ({"dryRegions": ""}, [None] * 4),
+                                 ({"dryMultiplier": 0}, [None] * 4)):
+            calls.clear()
+            with patch.object(worker, "_progress"):
+                engine._paddleocr_vl_run_vl_recognition_batches(grouped, False, config)
+            self.assertEqual(calls, list(zip(prompts, expected)))
+
+    def test_contents_retries_only_with_safe_split_and_preserves_order(self):
+        from win32_PaddleOCRVL_1_6 import worker
+        import numpy as np
+
+        contents = np.zeros((120, 80, 3), np.uint8)
+        contents[57:64] = 255
+        solid = np.zeros_like(contents)
+        calls = []
+
+        def predict(payloads, **options):
+            payload, = payloads
+            image, query = payload["image"], payload["query"]
+            calls.append((query, image.shape[0], options["max_new_tokens"], options.get("dry_multiplier")))
+            if query == "Table Recognition:" or image.shape[0] == 120:
+                return [{"result": "incomplete", "finish_reason": "length"}]
+            return [{"result": "Top .... 1" if len(calls) == 2 else "Bottom .... 2"}]
+
+        engine = SimpleNamespace(vl_rec_model=SimpleNamespace(predict=predict),
+                                 _paddleocr_vl_run_vl_recognition_batches=lambda *_: None)
+        worker._install_document_failure_isolation(engine)
+        directory = {"images": [contents, solid], "queries": ["OCR:"] * 2, "vlm_block_ids": [(0, 0), (0, 1)]}
+        table = {"images": [solid], "queries": ["Table Recognition:"], "vlm_block_ids": [(0, 2)]}
+        with patch.object(worker, "_progress"), patch.object(worker, "_partial_failures", []) as failures:
+            engine._paddleocr_vl_run_vl_recognition_batches(
+                {(1, 2, "contents"): directory, (1, 2, "table"): table}, False, {"max_new_tokens": 1024}
+            )
+            self.assertEqual([(item["blockIndex"], item["retries"]) for item in failures], [(1, 0), (2, 0)])
+            self.assertTrue(all("OUTPUT_TRUNCATED" in item["error"] for item in failures))
+        self.assertEqual(calls, [("OCR:", 120, 1024, 0.8), ("OCR:", 60, 512, 0.8),
+                                 ("OCR:", 60, 512, 0.8), ("OCR:", 120, 1024, 0.8),
+                                 ("Table Recognition:", 120, 1024, None)])
+        self.assertEqual(directory["vlm_results"], [{"result": "Top .... 1\nBottom .... 2"}, {"result": ""}])
+        self.assertEqual(table["vlm_results"], [{"result": ""}])
+
     def test_low_confidence_code_extends_incomplete_table_only_over_text_rows(self):
         import numpy as np
 

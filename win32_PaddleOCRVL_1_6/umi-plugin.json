@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "win32_PaddleOCRVL_1_6",
   "name": "PaddleOCR-VL 1.8",
-  "version": "3.2.5",
+  "version": "3.2.8",
   "host_api": ">=2.11,<3.0",
   "platform": [
     "win32"
@@ -278,6 +278,14 @@
             "isInt": true,
             "advanced": true,
             "toolTip": "每次识别一张插图中的文字时的输出上限，实际值还受文档最大输出 token 限制。"
+          },
+          "dryMultiplier": {
+            "title": "重复惩罚（DRY）", "default": 0.8, "min": 0, "max": 10, "advanced": true,
+            "toolTip": "只对所选区域生效。填写 0 可禁用；值越大越可能改变原文中的正常重复。"
+          },
+          "dryRegions": {
+            "title": "重复惩罚区域", "type": "text", "default": "content", "advanced": true,
+            "toolTip": "可勾选多个版面类别，也可全部取消。没有进入识别的区域不受影响。"
           },
           "maxPages": {"title": "最多解析页数", "default": 2000, "min": 1, "max": 2147483647, "isInt": true, "advanced": true},
           "maxAssetMiB": {"title": "插图总体积上限 (MiB)", "default": 1024, "min": 1, "max": 2147483647, "isInt": true, "advanced": true},

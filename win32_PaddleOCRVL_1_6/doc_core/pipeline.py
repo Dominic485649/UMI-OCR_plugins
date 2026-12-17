@@ -451,6 +451,8 @@ class _PaddleOCRVLPipeline(BasePipeline):
                     pixel_key = (blk_min_pixels, blk_max_pixels, "table")
                 elif block_label in IMAGE_LABELS:
                     pixel_key = (blk_min_pixels, blk_max_pixels, "image")
+                elif block_label == "content":
+                    pixel_key = (blk_min_pixels, blk_max_pixels, "contents")
                 elif block_label == "algorithm" and block_img.shape[0] >= 512:
                     pixel_key = (blk_min_pixels, blk_max_pixels, "algorithm")
                 page_vlm_entries.append(
@@ -598,6 +600,7 @@ class _PaddleOCRVLPipeline(BasePipeline):
                         "queries": [],
                         "figure_token_maps": [],
                         "vlm_block_ids": [],
+                        "layout_labels": {},
                         "curr_vlm_block_idx": 0,
                     }
                 batch_dict_by_pixel[pixel_key]["images"].append(block_img)
@@ -606,6 +609,7 @@ class _PaddleOCRVLPipeline(BasePipeline):
                     figure_token_map
                 )
                 batch_dict_by_pixel[pixel_key]["vlm_block_ids"].append((i, j))
+                batch_dict_by_pixel[pixel_key]["layout_labels"][(i, j)] = blocks_for_img[j]["label"]
                 id2pixel_key_map[(i, j)] = pixel_key
 
         return (

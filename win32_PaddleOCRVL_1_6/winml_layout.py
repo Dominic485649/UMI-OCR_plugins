@@ -18,10 +18,17 @@ LAYOUT_SHA256 = '88729081d05408c7435a0c8766dc62f03d655767cca220bae00742e7a0cdf49
 LAYOUT_BYTES = 136864450
 LAYOUT_REVISION = '70eac53301e3c064b848e7c9ec89b30a6f8d65ff'
 SIZE = 800
-LABELS = ['abstract', 'algorithm', 'aside_text', 'chart', 'content', 'display_formula', 'doc_title',
-          'figure_title', 'footer', 'footer_image', 'footnote', 'formula_number', 'header', 'header_image',
-          'image', 'inline_formula', 'number', 'paragraph_title', 'reference', 'reference_content', 'seal',
-          'table', 'text', 'vertical_text', 'vision_footnote']
+# 顺序对应模型的 cls_id；设置菜单也使用这份类别表。
+LABEL_NAMES = {
+    'abstract': '摘要', 'algorithm': '算法或代码', 'aside_text': '旁注', 'chart': '图表',
+    'content': '目录', 'display_formula': '独立公式', 'doc_title': '文档标题',
+    'figure_title': '图片标题', 'footer': '页脚', 'footer_image': '页脚图片',
+    'footnote': '脚注', 'formula_number': '公式编号', 'header': '页眉', 'header_image': '页眉图片',
+    'image': '图片', 'inline_formula': '行内公式', 'number': '页码', 'paragraph_title': '段落标题',
+    'reference': '参考文献标题', 'reference_content': '参考文献正文', 'seal': '印章',
+    'table': '表格', 'text': '正文', 'vertical_text': '竖排文字', 'vision_footnote': '图片注释',
+}
+LABELS = list(LABEL_NAMES)
 INPUTS = {'im_shape': [-1, 2], 'image': [-1, 3, SIZE, SIZE], 'scale_factor': [-1, 2]}
 OUTPUTS = {
     'fetch_name_0': ('float32', [-1, 10]),

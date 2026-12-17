@@ -29,13 +29,13 @@ sys.path.insert(0, str(PLUGIN_DIR))
 if __package__:
     from .runtime_archive_bootstrap import mount_shared_worker, prepare_archives, prepare_shared
     from . import budgets, asset_paths
-    from .checks import DEFAULT_IMAGE_OUTPUT_TOKENS, tr, usesWinML, loadManifest
+    from .checks import DEFAULT_IMAGE_OUTPUT_TOKENS, documentDryOptions, tr, usesWinML, loadManifest
     from .cuda_runtime_check import CudaCheckError, check_cuda, load_support
 else:  # worker.py 作为独立解释器入口
     from runtime_archive_bootstrap import mount_shared_worker, prepare_archives, prepare_shared
     import budgets
     import asset_paths
-    from checks import DEFAULT_IMAGE_OUTPUT_TOKENS, tr, usesWinML, loadManifest
+    from checks import DEFAULT_IMAGE_OUTPUT_TOKENS, documentDryOptions, tr, usesWinML, loadManifest
     from cuda_runtime_check import CudaCheckError, check_cuda, load_support
 
 _winml_runtime = None
@@ -446,6 +446,9 @@ def _install_document_failure_isolation(engine):
         vlm_kwargs = dict(vlm_kwargs or {})
         image_limit = vlm_kwargs.pop("image_max_output_tokens", DEFAULT_IMAGE_OUTPUT_TOKENS)
         source_page = vlm_kwargs.pop("source_page", None)
+        sampling = documentDryOptions({key: vlm_kwargs.pop(key) for key in ("dryMultiplier", "dryRegions") if key in vlm_kwargs})
+        dry_multiplier = sampling["dryMultiplier"]
+        dry_regions = frozenset(sampling["dryRegions"].split(",")) if sampling["dryRegions"] else frozenset()
         if vlm_kwargs.get("max_new_tokens") is None:
             vlm_kwargs["max_new_tokens"] = 16384
         for pixel_key, pixel_info in batch_dict_by_pixel.items():
@@ -453,6 +456,7 @@ def _install_document_failure_isolation(engine):
             is_table = len(pixel_key) == 3 and pixel_key[2] == "table"
             is_image = len(pixel_key) == 3 and pixel_key[2] == "image"
             is_long_code = len(pixel_key) == 3 and pixel_key[2] == "algorithm"
+            is_contents = len(pixel_key) == 3 and pixel_key[2] == "contents"
             kwargs = {
                 "use_cache": True,
                 "min_pixels": min_px,
@@ -461,29 +465,41 @@ def _install_document_failure_isolation(engine):
             }
             if is_image:
                 kwargs["max_new_tokens"] = min(image_limit, kwargs["max_new_tokens"])
+            layout_labels = pixel_info.get("layout_labels", {})
             results = []
             for image, query, block_id in zip(
                 pixel_info.get("images", []),
                 pixel_info.get("queries", []),
                 pixel_info.get("vlm_block_ids", []),
             ):
+                label = layout_labels.get(block_id, "content" if is_contents else None)
+                multiplier = dry_multiplier if label in dry_regions else 0
                 _remaining()
                 last_error = result = None
                 truncated = False
+                attempts = 0
                 for attempt in range(2):
                     try:
+                        retry_image = is_image and truncated
+                        retry_contents = is_contents and truncated
+                        # 到达输出上限后，不再用相同的输入和参数重跑。
+                        if truncated and not (retry_image or retry_contents):
+                            break
+                        split = (is_long_code or retry_image or retry_contents) and kwargs["max_new_tokens"] >= 512
+                        crops = _split_text_crop(image, require_gap=retry_contents) if split else [image]
+                        if retry_contents and len(crops) == 1:
+                            break
                         _remaining()
+                        attempts += 1
                         if source_page is None:
                             _progress(tr('识别区域：{region}', region=str(block_id)))
                         else:
                             _progress(tr('第 {page} 页区域 {region}（第 {attempt} 次识别）',
                                          page=source_page, region=block_id[1], attempt=attempt + 1))
-                        retry_image = is_image and truncated
-                        # Smaller code crops reduce continuation past the printed lines.
-                        split = (is_long_code or retry_image) and kwargs["max_new_tokens"] >= 512
-                        crops = _split_text_crop(image) if split else [image]
-                        # Splitting shares the same total output budget as one request.
+                        # 分段共用原区域的输出预算。
                         call_options = {**kwargs, "max_new_tokens": kwargs["max_new_tokens"] // len(crops)}
+                        if multiplier:
+                            call_options["dry_multiplier"] = multiplier
                         if retry_image:
                             call_options["repetition_penalty"] = 1.12
                         parts = []
@@ -526,7 +542,7 @@ def _install_document_failure_isolation(engine):
                             },
                             "prompt": str(query),
                             "maxOutputTokens": kwargs["max_new_tokens"],
-                            "retries": 1,
+                            "retries": max(0, attempts - 1),
                             "error": str(last_error or tr('未知 VLM 错误'))[:500],
                         }
                     )
@@ -538,15 +554,21 @@ def _install_document_failure_isolation(engine):
     return engine
 
 
-def _split_text_crop(image):
+def _split_text_crop(image, *, require_gap=False):
     import numpy as np
 
     third = image.shape[0] // 3
     if third < 32:
         return [image]
-    # Choose the least occupied row near the middle to avoid cutting a line of text.
     dark = (image[third:-third].min(axis=2) < 160).sum(axis=1)
-    blankest = np.flatnonzero(dark == dark.min())
+    if require_gap:
+        # 只在连续近空白行内切开目录，不把一行标题与页码裁断。
+        clear = dark <= max(1, image.shape[1] // 1000)
+        blankest = np.flatnonzero(clear[:-2] & clear[1:-1] & clear[2:]) + 1
+        if not blankest.size:
+            return [image]
+    else:
+        blankest = np.flatnonzero(dark == dark.min())
     middle = image.shape[0] // 2 - third
     cut = third + int(blankest[np.argmin(np.abs(blankest - middle))])
     return [image[:cut], image[cut:]]
@@ -1067,7 +1089,8 @@ def _document_page(source, options, original_page):
         use_ocr_for_image_block=options.get("ocrImageBlocks", True), layout_shape_mode="poly",
         temperature=0, max_new_tokens=int(options.get("maxOutputTokens", 16384)), use_queues=False,
         vlm_extra_args={"image_max_output_tokens": options.get("imageMaxOutputTokens", DEFAULT_IMAGE_OUTPUT_TOKENS),
-                        "source_page": original_page},
+                        "source_page": original_page,
+                        **documentDryOptions(options)},
     ))
     if len(pages) != 1:
         raise ValueError(tr('INVALID_MODEL_OUTPUT：单页文档推理未返回单页结果，不能当作无字。'))

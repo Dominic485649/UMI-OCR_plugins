@@ -80,6 +80,9 @@ class LocalPredictor:
                         {"type":"text","text":item["query"]}]}]}
             if options.get("repetition_penalty") is not None:
                 body.update(repeat_penalty=options["repetition_penalty"], repeat_last_n=128)
+            if options.get("dry_multiplier", 0) > 0:
+                # 允许正常的短重复；只对持续重复的 token 序列逐步加大惩罚。
+                body.update(dry_multiplier=options["dry_multiplier"], dry_allowed_length=12, dry_penalty_last_n=128)
             client = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.remaining())
             try:
                 client.request("POST","/v1/chat/completions",json.dumps(body),{"Content-Type":"application/json"})

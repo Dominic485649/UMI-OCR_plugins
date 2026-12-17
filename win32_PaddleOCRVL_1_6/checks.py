@@ -195,6 +195,34 @@ def manifestDefaults(capability_type=None):
     return defaults
 
 
+def documentDryRegionOptions():
+    if __package__:
+        from .winml_layout import LABEL_NAMES
+    else:
+        from winml_layout import LABEL_NAMES
+    return [{"id": key, "title": tr(title)} for key, title in LABEL_NAMES.items()]
+
+
+def documentDryOptions(argd):
+    if __package__:
+        from .winml_layout import LABELS
+    else:
+        from winml_layout import LABELS
+    capability = next(c for c in loadManifest()["capabilities"] if c["type"] == "document")
+    definitions = capability["config"]["local_options"]
+    limits = definitions["dryMultiplier"]
+    multiplier = argd.get("dryMultiplier", limits["default"])
+    if type(multiplier) not in (float, int) or not limits["min"] <= multiplier <= limits["max"]:
+        raise CheckError(tr('重复惩罚必须是 {min} 至 {max} 的数值。', min=limits['min'], max=limits['max']), option="dryMultiplier")
+    raw = argd.get("dryRegions", definitions["dryRegions"]["default"])
+    if not isinstance(raw, str) or len(raw) > 4096:
+        raise CheckError(tr('重复惩罚区域必须是逗号分隔的版面类别，可留空。'), option="dryRegions")
+    selected = {key.strip() for key in raw.split(",") if key.strip()}
+    if selected.difference(LABELS):
+        raise CheckError(tr('重复惩罚区域包含未知类别，请从下拉框重新选择。'), option="dryRegions")
+    return {"dryMultiplier": float(multiplier), "dryRegions": ",".join(key for key in LABELS if key in selected)}
+
+
 # 旧配置保留在用户文件中，但绝不再参与运行路径或服务所有权判断。
 RETIRED_KEYS = frozenset((
     "service.mode", "service.host", "service.serverExecutable",

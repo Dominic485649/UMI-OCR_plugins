@@ -18,6 +18,7 @@ TabPage {
     property string previewError: ""
     property string documentNameFilter: ""
     property string paddleBackendId: ""
+    property var dryRegionOptions: []
     property var documentInfo: ({})
     property var documentResults: ({})
     property var documentStates: ({})
@@ -431,8 +432,9 @@ TabPage {
         else if(state.details) {
             documentNameFilter = state.details.documentNameFilter || ""
             paddleBackendId = state.details.pluginId || ""
+            dryRegionOptions = state.details.dryRegionOptions || []
         }
-        configs.componentDict = Object.assign({}, configs.componentDict, {pageRange: rangeEditor})
+        configs.componentDict = Object.assign({}, configs.componentDict, {pageRange: rangeEditor, dryRegions: dryRegionsEditor})
         configs.reload()
     }
 
@@ -479,9 +481,11 @@ TabPage {
         })
         panelLayout: {
             const groups = defaultPanelLayout()
+            const editors = {"document.pageRange": "pageRange", "document.dryRegions": "dryRegions"}
             for(const group of groups) {
-                const item = (group.items || []).find(entry => entry.key === "document.pageRange")
-                if(item) item.origin = Object.assign({}, item.origin, {type: "pageRange"})
+                for(const item of group.items || []) {
+                    if(editors[item.key]) item.origin = Object.assign({}, item.origin, {type: editors[item.key]})
+                }
             }
             return groups
         }
@@ -526,6 +530,161 @@ TabPage {
                 PageBound { id: first; objectName: "documentStartPage"; Accessible.name: qsTr("起始页") }
                 Text_ { id: separator; height: rangeRow.height; text: qsTr("至"); verticalAlignment: Text.AlignVCenter }
                 PageBound { id: last; objectName: "documentEndPage"; Accessible.name: qsTr("结束页") }
+            }
+        }
+    }
+
+    Component {
+        id: dryRegionsEditor
+        ConfigItemComp {
+            id: regionRow
+            objectName: "documentDryRegions"
+            hasEditor: true
+            property var selectedIds: []
+            updateUI: () => { selectedIds = String(value() || "").split(",").filter(Boolean) }
+            function setChecked(regionId, checked) {
+                const ids = selectedIds.filter(id => id !== regionId)
+                if(checked) ids.push(regionId)
+                value(page.dryRegionOptions.filter(option => ids.includes(option.id)).map(option => option.id).join(","))
+            }
+
+            Button {
+                id: regionButton
+                objectName: "documentDryRegionsButton"
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                anchors.margins: 1
+                anchors.topMargin: regionRow.editorTopInset + 1
+                width: regionRow.editorWidth(0.5)
+                enabled: page.dryRegionOptions.length > 0
+                text: {
+                    const count = regionRow.selectedIds.length
+                    const single = count === 1 ? page.dryRegionOptions.find(option => option.id === regionRow.selectedIds[0]) : null
+                    return single ? single.title : count ? qsTr("已选 %1 类").arg(count) : qsTr("未选区域")
+                }
+                Accessible.name: regionRow.title + "：" + text
+                onClicked: regionPopup.open()
+                background: Rectangle {
+                    color: theme.bgColor
+                    border.width: 2
+                    border.color: regionButton.activeFocus ? theme.specialTextColor : theme.coverColor2
+                    radius: size_.btnRadius
+                }
+                contentItem: Item {
+                    Text_ {
+                        objectName: "documentDryRegionsSummary"
+                        anchors.left: parent.left
+                        anchors.right: regionArrow.left
+                        anchors.rightMargin: size_.smallSpacing
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: regionButton.text
+                        color: theme.subTextColor
+                        elide: Text.ElideRight
+                    }
+                    Icon_ {
+                        id: regionArrow
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: size_.smallLine
+                        height: width
+                        icon: "down"
+                        color: theme.subTextColor
+                    }
+                }
+                padding: size_.smallSpacing
+            }
+
+            Popup {
+                id: regionPopup
+                objectName: "documentDryRegionsPopup"
+                parent: regionButton
+                y: regionButton.height + size_.smallSpacing
+                width: regionButton.width
+                implicitHeight: Math.min(regionOptions.contentHeight + 2 * padding, size_.line * 12)
+                margins: size_.smallSpacing
+                padding: size_.smallSpacing
+                focus: true
+                modal: true
+                dim: false
+                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                background: Rectangle {
+                    color: theme.specialBgColor
+                    border.width: 1
+                    border.color: theme.coverColor4
+                    radius: size_.panelRadius
+                }
+                enter: Transition {
+                    NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 }
+                    NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: 140; easing.type: Easing.OutCubic }
+                }
+                exit: Transition {
+                    NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 100 }
+                }
+                onOpened: regionOptions.forceActiveFocus()
+                contentItem: ListView {
+                    id: regionOptions
+                    clip: true
+                    model: page.dryRegionOptions
+                    ScrollIndicator.vertical: ScrollIndicator { }
+                    Keys.onSpacePressed: event => {
+                        if(!currentItem) return
+                        regionRow.setChecked(currentItem.modelData.id, !currentItem.checked)
+                        event.accepted = true
+                    }
+                    // 整行是一个可切换的按钮，勾选图标不单独处理点击。
+                    delegate: ItemDelegate {
+                        id: regionChoice
+                        required property var modelData
+                        objectName: "documentDryRegion_" + modelData.id
+                        width: ListView.view.width
+                        height: regionRow.lineHeight
+                        padding: size_.smallSpacing
+                        spacing: size_.smallSpacing
+                        text: modelData.title
+                        checkable: true
+                        checked: regionRow.selectedIds.includes(modelData.id)
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.checked: checked
+                        onToggled: regionRow.setChecked(modelData.id, checked)
+                        contentItem: Item {
+                            Rectangle {
+                                id: regionMark
+                                objectName: "documentDryRegionMark"
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.round(size_.line * 0.68)
+                                height: width
+                                color: regionChoice.checked ? theme.specialTextColor : theme.bgColor
+                                border.color: regionChoice.checked ? theme.specialTextColor : theme.coverColor4
+                                radius: 2
+                                Text_ {
+                                    anchors.centerIn: parent
+                                    visible: regionChoice.checked
+                                    text: "✓"
+                                    color: theme.bgColor
+                                    font.pixelSize: parent.width
+                                }
+                            }
+                            Text_ {
+                                objectName: "documentDryRegionLabel"
+                                anchors.left: regionMark.right
+                                anchors.leftMargin: regionChoice.spacing
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: regionChoice.text
+                                color: regionChoice.checked ? theme.specialTextColor : theme.subTextColor
+                                font.bold: regionChoice.checked
+                                elide: Text.ElideRight
+                            }
+                        }
+                        background: Rectangle {
+                            color: regionChoice.checked || regionChoice.hovered || regionChoice.activeFocus
+                                   || (regionOptions.activeFocus && regionChoice.ListView.isCurrentItem) ? theme.coverColor2 : "transparent"
+                            radius: size_.btnRadius
+                        }
+                    }
+                }
             }
         }
     }
